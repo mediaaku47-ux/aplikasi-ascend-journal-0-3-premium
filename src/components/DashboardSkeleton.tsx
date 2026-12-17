@@ -1,5 +1,6 @@
 import React from 'react';
 import { AscendBrand } from './AscendBrand';
+import { HeaderCurveOverlay } from './HeaderCurveOverlay';
 
 interface DashboardSkeletonProps {
   theme?: 'dark' | 'light';
@@ -39,21 +40,24 @@ export const DashboardSkeleton: React.FC<DashboardSkeletonProps> = ({
           isLight ? 'bg-white' : 'bg-[#090D16]'
         }`}
       >
-        {/* 1. Header Atas Full-Width (Brand + Profil Pengguna) */}
+        {/* 1. Header Atas Full-Width Melengkung (Brand + Profil Pengguna) */}
         <div
-          className={`-mx-3.5 px-4 py-3 mb-3.5 flex items-center justify-between border-b ${
+          className={`relative overflow-hidden -mx-3.5 px-4 pt-3 pb-3.5 mb-3.5 flex items-center justify-between rounded-b-[26px] border-b ${
             isLight
-              ? 'bg-[#032D22] border-teal-500/30'
-              : 'bg-[#090D16] border-[#263449]'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.48)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.72)]'
           }`}
         >
+          <HeaderCurveOverlay isLight={isLight} idPrefix="skel-mob-home" subtle />
+
           {/* Logo & Brand (Inline SVG konsisten saat memuat) */}
-          <AscendBrand size="md" theme="dark" showDot={false} />
+          <div className="relative z-10">
+            <AscendBrand size="md" theme="dark" showDot={false} />
+          </div>
 
           {/* Rolling Profile Badge Skeleton */}
-          <div className="flex items-center gap-2 px-2 py-1 rounded-full bg-white/5 border border-white/10">
-            <ShimmerBox tone="emerald" className="w-7 h-7 rounded-full shrink-0" />
-            <ShimmerBox tone="emerald" className="h-3 w-16 rounded-md" />
+          <div className="relative z-10 flex items-center p-0.5 rounded-full bg-white/10 border border-emerald-300/30">
+            <ShimmerBox tone="emerald" className="w-9 h-9 rounded-full shrink-0" />
           </div>
         </div>
 
@@ -77,14 +81,14 @@ export const DashboardSkeleton: React.FC<DashboardSkeletonProps> = ({
         {/* 3. Pencarian Global */}
         <div className="w-full mb-3.5 sm:mb-4">
           <div
-            className={`w-full h-11 rounded-2xl border px-3.5 flex items-center gap-2.5 ${
+            className={`w-full h-11 rounded-full border-[1.5px] pl-5 pr-4 flex items-center justify-between gap-2.5 ${
               isLight
-                ? 'bg-slate-50 border-slate-200/90'
-                : 'bg-[#111827] border-[#263449]'
+                ? 'bg-white border-slate-300/95'
+                : 'bg-[#111827] border-[#2C3B55]'
             }`}
           >
-            <ShimmerBox tone={surfaceTone} className="w-4 h-4 rounded-md shrink-0" />
-            <ShimmerBox tone={surfaceTone} className="h-3.5 w-52 opacity-80" />
+            <ShimmerBox tone={surfaceTone} className="h-3.5 w-24 opacity-80" />
+            <ShimmerBox tone={surfaceTone} className="w-4.5 h-4.5 rounded-full shrink-0" />
           </div>
         </div>
 
@@ -178,15 +182,15 @@ export const DashboardSkeleton: React.FC<DashboardSkeletonProps> = ({
           </div>
         </div>
 
-        {/* 7. Daftar Menu Fitur Utama (Grid 4 Kolom, 7 Ikon) */}
-        <div className="w-full mb-6 px-4 py-1">
-          <div className="flex items-center gap-2 mb-3 px-0.5">
+        {/* 7. Daftar Menu Fitur Utama (Grid 4 Kolom, 8 Ikon) */}
+        <div className="w-full mb-5 sm:mb-6 px-0.5 py-0.5">
+          <div className="flex items-center gap-2 mb-3">
             <ShimmerBox tone={surfaceTone} className="w-5 h-5 rounded-md" />
             <ShimmerBox tone={surfaceTone} className="h-4 w-24" />
           </div>
 
-          <div className="grid grid-cols-4 gap-4">
-            {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+          <div className="grid grid-cols-4 gap-x-2 sm:gap-x-3.5 gap-y-4">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
               <div key={idx} className="flex flex-col items-center">
                 <div
                   className={`w-[56px] h-[56px] rounded-2xl border flex items-center justify-center ${
@@ -195,11 +199,36 @@ export const DashboardSkeleton: React.FC<DashboardSkeletonProps> = ({
                       : 'bg-[#141F36] border-slate-700/60 shadow-[0_3px_10px_rgba(0,0,0,0.25)]'
                   }`}
                 >
-                  <ShimmerBox tone={surfaceTone} className="w-9 h-9 rounded-xl" />
+                  <ShimmerBox tone={surfaceTone} className="w-10 h-10 rounded-xl" />
                 </div>
                 <ShimmerBox tone={surfaceTone} className="h-2.5 w-12 mt-1.5 rounded-md" />
               </div>
             ))}
+          </div>
+        </div>
+
+        {/* 8. Target Impianmu Skeleton */}
+        <div className="px-0.5 mb-2 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <ShimmerBox tone={surfaceTone} className="h-4 w-28" />
+            <ShimmerBox tone={surfaceTone} className="h-3.5 w-20" />
+          </div>
+          <div
+            className={`w-full min-h-[154px] rounded-[14px] border p-4 flex flex-col justify-between ${
+              isLight
+                ? 'bg-slate-100/90 border-slate-200/90'
+                : 'bg-[#111A29] border-slate-800'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <ShimmerBox tone={surfaceTone} className="h-3 w-20" />
+              <ShimmerBox tone={surfaceTone} className="h-5 w-14 rounded-md" />
+            </div>
+            <div className="space-y-1.5 my-auto">
+              <ShimmerBox tone={surfaceTone} className="h-5 w-44 rounded-lg" />
+              <ShimmerBox tone={surfaceTone} className="h-3.5 w-32 opacity-80" />
+            </div>
+            <ShimmerBox tone={surfaceTone} className="h-2 w-full rounded-full" />
           </div>
         </div>
       </div>

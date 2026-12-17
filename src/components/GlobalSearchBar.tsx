@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { NavTab, Task, Habit, QuickNote, Transaction, TargetItem, CalendarEvent } from '../types';
 import { parseCalendarCategory } from '../lib/calendarCategories';
+import { getSavingsTargetProgress, isSavingsTarget } from '../utils/targetUtils';
 
 export interface GlobalSearchResultItem {
   id: string;
@@ -37,6 +38,7 @@ interface GlobalSearchBarProps {
   className?: string;
   autoFocus?: boolean;
   id?: string;
+  variant?: 'default' | 'minimal-right-icon';
 }
 
 export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
@@ -52,8 +54,10 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
   className = '',
   autoFocus = false,
   id,
+  variant = 'default',
 }) => {
   const isLight = theme === 'light';
+  const isMinimalRightIcon = variant === 'minimal-right-icon';
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -99,7 +103,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
     { name: 'Pelacak Kebiasaan', tab: 'habits', desc: 'Konsistensi & rutinitas harian' },
     { name: 'Keuangan & Kas', tab: 'finance', desc: 'Pencatatan kas masuk & keluar' },
     { name: 'Perkembangan', tab: 'progress', desc: 'Statistik, grafik XP, & level diri' },
-    { name: 'Target & Gol', tab: 'targets', desc: 'Sasaran jangka pendek & panjang' },
+    { name: 'Target & Cita-Cita', tab: 'targets', desc: 'Capaian jangka panjang & impian hidup' },
     { name: 'Catatan & Memo', tab: 'notes', desc: 'Ide, catatan cepat, & memo' },
     { name: 'Arsip & Riwayat', tab: 'archive', desc: 'Riwayat data masa lalu' },
     { name: 'Pemberitahuan & Update', tab: 'notifications', desc: 'Siaran pengumuman & berita' },
@@ -191,7 +195,9 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
       const matchCategory = (tr.category || '').toLowerCase().includes(q);
       const matchAmount = tr.amount.toString().includes(q);
       if (matchTitle || matchCategory || matchAmount) {
-        const sign = tr.type === 'income' ? '+Rp ' : '-Rp ';
+        const isPositive =
+          tr.type === 'income' || tr.type === 'savings_deposit' || tr.type === 'target_savings_deposit';
+        const sign = isPositive ? '+Rp ' : '-Rp ';
         items.push({
           id: `tx-${tr.id}`,
           type: 'finance',
@@ -210,14 +216,19 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
     targets.forEach((tg) => {
       const matchTitle = tg.title.toLowerCase().includes(q);
       const matchCategory = (tg.category || '').toLowerCase().includes(q);
-      if (matchTitle || matchCategory) {
+      const matchStatus = (tg.status || '').toLowerCase().includes(q);
+      const isSav = isSavingsTarget(tg);
+      if (matchTitle || matchCategory || matchStatus || (isSav && 'tabungan'.includes(q))) {
+        const prog = isSav ? getSavingsTargetProgress(tg) : null;
         items.push({
           id: `target-${tg.id}`,
           type: 'targets',
           title: tg.title,
-          subtitle: `${tg.currentCount || 0}/${tg.targetCount || 1} ${tg.unit || ''} • ${tg.category || 'Target'}`,
+          subtitle: prog
+            ? `Tabungan ${prog.percent}% • Rp ${formatRupiah(prog.savedAmount)} / Rp ${formatRupiah(prog.targetAmount)}`
+            : `${tg.status} • ${tg.category}`,
           tab: 'targets',
-          badge: 'Target',
+          badge: isSav ? 'Tabungan' : 'Target',
           badgeColor: isLight 
             ? 'bg-violet-50 text-violet-700 border-violet-200' 
             : 'bg-violet-500/15 text-violet-300 border-violet-500/30',
@@ -283,20 +294,30 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
       {/* Search Input Bar */}
       <div 
         id={id}
-        className={`w-full flex items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4.5 py-2.5 sm:py-2.5 rounded-full border transition-all duration-200 ${
-          isLight
-            ? 'bg-slate-100 hover:bg-slate-100/90 border-slate-300/80 hover:border-teal-400 shadow-xs focus-within:bg-white focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-500/20'
-            : 'bg-[#111827] border border-[#263449] hover:border-cyan-500/60 shadow-md focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/20'
-        }`}
+        className={
+          isMinimalRightIcon
+            ? `group w-full flex items-center gap-2.5 pl-5 pr-4 py-2.5 rounded-full border-[1.5px] transition-all duration-200 ${
+                isLight
+                  ? 'bg-white border-slate-300/95 hover:border-slate-400 shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-500/15'
+                  : 'bg-[#111827] border-[#2C3B55] hover:border-cyan-500/60 shadow-md focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/20'
+              }`
+            : `w-full flex items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4.5 py-2.5 sm:py-2.5 rounded-full border transition-all duration-200 ${
+                isLight
+                  ? 'bg-slate-100 hover:bg-slate-100/90 border-slate-300/80 hover:border-teal-400 shadow-xs focus-within:bg-white focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-500/20'
+                  : 'bg-[#111827] border border-[#263449] hover:border-cyan-500/60 shadow-md focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/20'
+              }`
+        }
       >
-        {/* Ikon Pencarian: dibuat kecil, rapi, dan proporsional */}
-        <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-          isLight 
-            ? 'bg-white text-teal-600 shadow-xs border border-slate-200/80' 
-            : 'bg-[#111726] text-cyan-300'
-        }`}>
-          <Search className="w-3.5 h-3.5 stroke-[2.3]" />
-        </div>
+        {/* Ikon Pencarian Kiri (hanya pada varian default) */}
+        {!isMinimalRightIcon && (
+          <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+            isLight 
+              ? 'bg-white text-teal-600 shadow-xs border border-slate-200/80' 
+              : 'bg-[#111726] text-cyan-300'
+          }`}>
+            <Search className="w-3.5 h-3.5 stroke-[2.3]" />
+          </div>
+        )}
 
         <input
           ref={inputRef}
@@ -313,7 +334,9 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
           placeholder={placeholder}
           className={`flex-1 bg-transparent text-xs sm:text-sm font-medium outline-hidden min-w-0 ${
             isLight 
-              ? 'text-slate-900 placeholder:text-slate-500' 
+              ? isMinimalRightIcon
+                ? 'text-slate-900 placeholder:text-slate-400'
+                : 'text-slate-900 placeholder:text-slate-500'
               : 'text-white placeholder:text-slate-500'
           }`}
           style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
@@ -335,6 +358,25 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
             title="Hapus pencarian"
           >
             <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Ikon Pencarian Kanan (sesuai desain kapsul bersih) */}
+        {isMinimalRightIcon && (
+          <button
+            type="button"
+            onClick={() => {
+              inputRef.current?.focus();
+              if (query.trim()) setIsOpen(true);
+            }}
+            aria-label="Cari"
+            className={`shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+              isLight
+                ? 'text-slate-500 group-focus-within:text-teal-600'
+                : 'text-slate-400 group-focus-within:text-cyan-300'
+            }`}
+          >
+            <Search className="w-[18px] h-[18px] stroke-[2]" />
           </button>
         )}
       </div>

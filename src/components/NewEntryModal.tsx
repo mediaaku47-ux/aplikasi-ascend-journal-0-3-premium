@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { X, CheckSquare, TrendingUp, Wallet, StickyNote, Calendar, Mic, Camera } from 'lucide-react';
 import { Task, Habit, Transaction, QuickNote } from '../types';
 import { toISODateString, formatReadableDate, MONTH_NAMES_SHORT_ID } from '../utils/dateUtils';
@@ -35,6 +36,7 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const [activeType, setActiveType] = useState<EntryType>(initialType || 'task');
   const [selectedDate, setSelectedDate] = useState<string>(defaultDate || toISODateString(new Date()));
 
@@ -100,11 +102,18 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
     onClose();
   };
 
-  if (!isOpen) return null;
+  const isEntryValid =
+    activeType === 'task'
+      ? taskTitle.trim().length > 0
+      : activeType === 'habit'
+      ? habitTitle.trim().length > 0 && habitTotalDays >= 1
+      : activeType === 'transaction'
+      ? txTitle.trim().length > 0 && Number.isFinite(parseFloat(txAmount)) && parseFloat(txAmount) > 0
+      : noteText.trim().length > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || !isEntryValid) return;
     setSubmitError(null);
 
     if (activeType === 'task') {
@@ -202,29 +211,67 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-      <div 
-        id="modal-entri-baru"
-        className={`${
-          isLight 
-            ? 'bg-white border border-slate-200 text-slate-900 shadow-2xl' 
-            : 'bg-[#111827] border border-[#263449] text-white shadow-2xl'
-        } rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col p-5 sm:p-6 relative animate-in fade-in zoom-in-95 duration-150 my-auto`}
-      >
-        {/* Header - Sesuai jenis entri masing-masing tanpa tab campur */}
-        <div className={`flex justify-between items-center pb-3.5 sm:pb-4 border-b ${isLight ? 'border-slate-200' : 'border-white/10'} shrink-0 mb-3.5 sm:mb-4`}>
-          <div className="flex items-center space-x-3 min-w-0">
-            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-              isLight ? 'bg-emerald-50 border border-emerald-100 text-[#003B2F]' : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
-            }`}>
-              {activeType === 'task' && <CheckSquare className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
-              {activeType === 'habit' && <TrendingUp className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
-              {activeType === 'transaction' && <Wallet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
-              {activeType === 'note' && <StickyNote className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
-            </div>
-            <div className="min-w-0">
-              <h3 className={`text-base sm:text-lg font-bold ${isLight ? 'text-slate-950' : 'text-white'} tracking-tight truncate`}>
-                {activeType === 'task' && 'Tambah Agenda Baru'}
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="new-entry-backdrop"
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 overflow-y-auto will-change-[opacity]"
+        >
+          <motion.div
+            id="modal-entri-baru"
+            initial={
+              prefersReducedMotion
+                ? false
+                : activeType === 'task'
+                ? { opacity: 0, scale: 0.92, y: -10 }
+                : { opacity: 0, scale: 0.95, y: 12 }
+            }
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { opacity: 0, scale: 0.96, y: -6, transition: { duration: 0.13, ease: 'easeIn' } }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+            }
+            onClick={(e) => e.stopPropagation()}
+            className={`${
+              isLight 
+                ? 'bg-white border border-slate-200 text-slate-900 shadow-2xl' 
+                : 'bg-[#111827] border border-[#263449] text-white shadow-2xl'
+            } ${activeType === 'task' ? 'origin-top sm:origin-top-right' : 'origin-center'} rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col p-5 sm:p-6 relative my-auto will-change-[transform,opacity]`}
+          >
+            {/* Header - Sesuai jenis entri masing-masing tanpa tab campur */}
+            <div className={`flex justify-between items-center pb-3.5 sm:pb-4 border-b ${isLight ? 'border-slate-200' : 'border-white/10'} shrink-0 mb-3.5 sm:mb-4`}>
+              <div className="flex items-center space-x-3 min-w-0">
+                <motion.div
+                  initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.78 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 will-change-[transform,opacity] ${
+                    isLight ? 'bg-emerald-50 border border-emerald-100 text-[#003B2F]' : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
+                  }`}
+                >
+                  {activeType === 'task' && <CheckSquare className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
+                  {activeType === 'habit' && <TrendingUp className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
+                  {activeType === 'transaction' && <Wallet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
+                  {activeType === 'note' && <StickyNote className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
+                </motion.div>
+                <div className="min-w-0">
+                  <h3 className={`text-base sm:text-lg font-bold ${isLight ? 'text-slate-950' : 'text-white'} tracking-tight truncate`}>
+                    {activeType === 'task' && 'Tambah Agenda Baru'}
                 {activeType === 'habit' && 'Tambah Kebiasaan Baru'}
                 {activeType === 'transaction' && 'Catat Transaksi Keuangan'}
                 {activeType === 'note' && 'Tulis Catatan / Refleksi'}
@@ -283,7 +330,7 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
                     isLight 
                       ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-500 focus:bg-white' 
                       : 'bg-white/5 border-white/15 text-white placeholder-white/30 focus:border-emerald-500 focus:bg-white/10'
-                  } border rounded-xl outline-hidden transition-all`}
+                  } border rounded-xl outline-hidden transition-colors duration-150`}
                 />
               </div>
 
@@ -528,12 +575,12 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={!isEntryValid || isSubmitting}
               className={`px-5 py-2.5 text-xs font-semibold text-white ${
                 isLight 
                   ? 'bg-[#003B2F] hover:bg-[#002e24]' 
                   : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-700/25'
-              } disabled:opacity-50 disabled:cursor-wait rounded-xl shadow-md cursor-pointer transition-all`}
+              } disabled:opacity-50 ${isSubmitting ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed'} rounded-xl shadow-md cursor-pointer transition-all`}
             >
               {isSubmitting
                 ? 'Menyimpan ke cloud...'
@@ -547,7 +594,7 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
+      </motion.div>
 
       <VoiceNoteRecorderModal
         isOpen={isVoiceModalOpen}
@@ -569,6 +616,8 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
         currencySymbol={currencySymbol}
         theme={theme}
       />
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

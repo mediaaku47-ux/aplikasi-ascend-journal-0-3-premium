@@ -31,7 +31,7 @@ export const AccordionSection: React.FC<AccordionSectionProps> = ({
   return (
     <div
       id={`accordion-${id}`}
-      className={`rounded-xl transition-all duration-300 overflow-hidden ${
+      className={`rounded-xl transition-[background-color,border-color,box-shadow] duration-200 overflow-hidden ${
         isOpen
           ? isLight
             ? 'bg-white border border-emerald-400 shadow-md ring-1 ring-emerald-500/20'

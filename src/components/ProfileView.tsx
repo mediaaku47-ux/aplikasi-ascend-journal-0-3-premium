@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { 
   X,
   Upload, 
@@ -69,6 +70,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   theme = 'light',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const isAdmin = checkIsAdminUser(currentUser, userProfile);
 
   // Modal / Drawer state for sub-menus
@@ -96,6 +98,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoSuccess, setPhotoSuccess] = useState<string | null>(null);
+  const [profileSaveFeedback, setProfileSaveFeedback] = useState<{ key: number; message: string } | null>(null);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -109,6 +112,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const profileSaveTimerRef = useRef<number | null>(null);
+  const modalCloseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (profileSaveTimerRef.current !== null) {
+        window.clearTimeout(profileSaveTimerRef.current);
+      }
+      if (modalCloseTimerRef.current !== null) {
+        window.clearTimeout(modalCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setFullName(userProfile.name || '');
@@ -211,9 +227,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const showSaveFeedback = (message: string) => {
+    setProfileSaveFeedback({ key: Date.now(), message });
+
+    if (profileSaveTimerRef.current !== null) {
+      window.clearTimeout(profileSaveTimerRef.current);
+    }
+    profileSaveTimerRef.current = window.setTimeout(() => {
+      setProfileSaveFeedback(null);
+    }, 3000);
+  };
+
+  const trimmedFullName = fullName.trim();
+  const initialFullName = (userProfile.name || '').trim();
+  const hasAccountNameChange = trimmedFullName.length > 0 && trimmedFullName !== initialFullName;
+
   const handleSaveProfileInfo = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = fullName.trim() || 'Pengguna';
+    if (activeModal !== 'account' && !hasAccountNameChange) return;
+    const cleanName = trimmedFullName || 'Pengguna';
     const updated: UserProfile = {
       ...userProfile,
       name: cleanName,
@@ -223,12 +255,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       currencySymbol,
     };
     onUpdateProfile(updated);
-    setPhotoSuccess('Perubahan profil berhasil disimpan!');
-    onShowToast?.('Informasi akun berhasil disimpan!');
-    setTimeout(() => {
-      setActiveModal(null);
-      setPhotoSuccess(null);
-    }, 700);
+
+    setPhotoError(null);
+    setPhotoSuccess(null);
+    showSaveFeedback('Perubahan profil berhasil disimpan!');
+
+    if (activeModal === 'account') {
+      if (modalCloseTimerRef.current !== null) {
+        window.clearTimeout(modalCloseTimerRef.current);
+      }
+      modalCloseTimerRef.current = window.setTimeout(() => {
+        setActiveModal(null);
+      }, 700);
+    }
   };
 
   // ============================================================================
@@ -297,18 +336,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
     try {
       await authService.updatePassword(newPassword, currentPassword);
-      setPasswordSuccess('Kata sandi akun Anda berhasil diganti!');
+      setPasswordSuccess(null);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setShowCurrentPassword(false);
       setShowPassword(false);
       setShowConfirmPassword(false);
-      onShowToast?.('Kata sandi berhasil diperbarui!');
-      setTimeout(() => {
-        setActiveModal(null);
-        setPasswordSuccess(null);
-      }, 900);
+      showSaveFeedback('Kata sandi akun berhasil diperbarui!');
+
+      if (activeModal === 'password') {
+        if (modalCloseTimerRef.current !== null) {
+          window.clearTimeout(modalCloseTimerRef.current);
+        }
+        modalCloseTimerRef.current = window.setTimeout(() => {
+          setActiveModal(null);
+        }, 700);
+      }
     } catch (err: any) {
       setPasswordError(
         err?.message || 'Gagal mengubah kata sandi. Pastikan akun cloud Anda terhubung.'
@@ -319,8 +363,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
 
+  let riseStep = 0;
+  const nextRiseClass = () =>
+    prefersReducedMotion ? '' : `dashboard-rise-item dashboard-rise-${Math.min(riseStep++, 6)}`;
+
   return (
-    <div className={`w-full min-h-[calc(100vh-80px)] pb-24 md:pb-16 animate-in fade-in duration-200 ${
+    <div className={`w-full min-h-[calc(100vh-80px)] pb-24 md:pb-16 ${
       isLight ? 'bg-slate-50/60 text-slate-800' : 'bg-[#080E21] text-slate-100'
     }`}>
       {/* Input File Foto Profil Tersembunyi */}
@@ -333,15 +381,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       />
 
       {/* ============================================================================ */}
-      {/* 1. HEADER PENUH (FULL-WIDTH MODERN BANNER TANPA KARTU & TANPA GELOMBANG)     */}
+      {/* 1. HEADER PENUH (KONSISTEN DENGAN GAYA BERANDA: MELENGKUNG + OVERLAY)       */}
       {/* ============================================================================ */}
-      <div className={`relative overflow-hidden w-full transition-colors ${
+      <div className={`relative overflow-hidden mx-0 mt-3 sm:mt-4 rounded-none border-y transition-colors ${
         isLight 
-          ? 'bg-gradient-to-br from-emerald-600 via-teal-700 to-emerald-900 text-white' 
-          : 'bg-gradient-to-br from-[#0c1427] via-[#111C38] to-[#0A1020] text-slate-100 border-b border-white/5'
+          ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 text-white shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]' 
+          : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 text-slate-100 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
       }`}>
-        {/* Subtle Decorative Ambient Glows */}
-        <div className="absolute -top-16 -right-16 w-56 h-56 rounded-full bg-emerald-400/15 blur-3xl pointer-events-none" />
         <div className="max-w-2xl mx-auto px-4 sm:px-6 py-4 sm:py-5 relative z-10">
           <div className="flex flex-col items-center text-center">
             {/* Avatar with Camera Overlay via AvatarUploader */}
@@ -403,7 +449,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {/* Menu 1: Informasi Akun (Fitur Lipat Halus) */}
           <div
             id="accordion-profile-account"
-            className={`rounded-2xl transition-all duration-300 overflow-hidden ${
+            className={`rounded-2xl transition-[background-color,border-color,box-shadow] duration-200 overflow-hidden ${nextRiseClass()} ${
               openSection === 'account'
                 ? isLight
                   ? 'bg-white border border-emerald-400 shadow-md ring-1 ring-emerald-500/20'
@@ -488,18 +534,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
 
                     {/* Tombol Simpan Profil */}
-                    <div className="pt-2 flex justify-end">
-                      <button
+                    <div className="pt-2">
+                      <motion.button
                         type="submit"
-                        className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 shadow-xs ${
+                        disabled={!hasAccountNameChange}
+                        whileTap={prefersReducedMotion || !hasAccountNameChange ? undefined : { scale: 0.96 }}
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0 }
+                            : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+                        }
+                        className={`w-full px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-xs will-change-transform disabled:opacity-50 disabled:cursor-not-allowed ${
                           isLight
-                            ? 'bg-emerald-950 text-white hover:bg-emerald-900 active:scale-98'
-                            : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400 font-bold active:scale-98'
+                            ? 'bg-emerald-950 text-white enabled:hover:bg-emerald-900'
+                            : 'bg-cyan-500 text-slate-950 enabled:hover:bg-cyan-400 font-bold'
                         }`}
                       >
                         <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                         <span>Simpan Perubahan Profil</span>
-                      </button>
+                      </motion.button>
                     </div>
                   </form>
                 </div>
@@ -510,7 +563,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {/* Menu 2: Keamanan dan Kata Sandi (Fitur Lipat Halus) */}
           <div
             id="accordion-profile-password"
-            className={`rounded-2xl transition-all duration-300 overflow-hidden ${
+            className={`rounded-2xl transition-[background-color,border-color,box-shadow] duration-200 overflow-hidden ${nextRiseClass()} ${
               openSection === 'password'
                 ? isLight
                   ? 'bg-white border border-emerald-400 shadow-md ring-1 ring-emerald-500/20'
@@ -710,7 +763,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {/* Menu 3: Pengaturan (Fitur Lipat Halus) */}
           <div
             id="accordion-profile-settings"
-            className={`rounded-2xl transition-all duration-300 overflow-hidden ${
+            className={`rounded-2xl transition-[background-color,border-color,box-shadow] duration-200 overflow-hidden ${nextRiseClass()} ${
               openSection === 'settings'
                 ? isLight
                   ? 'bg-white border border-emerald-400 shadow-md ring-1 ring-emerald-500/20'
@@ -806,7 +859,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {/* Menu 4: Bantuan & Masukan (Fitur Lipat Halus) */}
           <div
             id="accordion-profile-help"
-            className={`rounded-2xl transition-all duration-300 overflow-hidden ${
+            className={`rounded-2xl transition-[background-color,border-color,box-shadow] duration-200 overflow-hidden ${nextRiseClass()} ${
               openSection === 'help'
                 ? isLight
                   ? 'bg-white border border-emerald-400 shadow-md ring-1 ring-emerald-500/20'
@@ -914,7 +967,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-between transition-all duration-200 cursor-pointer text-left group ${
+              className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-between transition-colors duration-200 cursor-pointer text-left group ${nextRiseClass()} ${
                 isLight
                   ? 'bg-rose-50/70 hover:bg-rose-100/80 text-rose-600'
                   : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-400'
@@ -934,11 +987,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {/* Pusat Kontrol Admin Eksklusif (Hanya untuk akun dengan role 'admin' di Supabase) */}
           {isAdmin && (
-            <div className="pt-2">
+            <div className={`pt-2 ${nextRiseClass()}`}>
               <button
                 type="button"
                 onClick={() => handleEnterAdminPortal()}
-                className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-between transition-all duration-200 cursor-pointer border shadow-md group ${
+                className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-between transition-colors duration-200 cursor-pointer border shadow-md group ${
                   isLight
                     ? 'bg-gradient-to-r from-amber-500/15 via-teal-500/10 to-amber-500/15 hover:from-amber-500/25 hover:to-teal-500/20 border-amber-300 text-amber-950'
                     : 'bg-gradient-to-r from-amber-500/15 via-teal-500/10 to-amber-500/15 hover:from-amber-500/25 hover:to-teal-500/20 border-amber-500/40 text-amber-200'
@@ -1033,7 +1086,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       {/* Footer ringkas: info email */}
-      <footer className={`max-w-2xl mx-auto px-6 py-5 text-center text-xs flex flex-col items-center gap-2 ${
+      <footer className={`max-w-2xl mx-auto px-6 py-5 text-center text-xs flex flex-col items-center gap-2 ${nextRiseClass()} ${
         isLight ? 'text-slate-600' : 'text-slate-300'
       }`}>
         <div>
@@ -1356,6 +1409,75 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       )}
 
+      {/* Umpan Balik Tersimpan dari Bawah dengan Animasi Centang (Hilang setelah 3 detik) */}
+      <AnimatePresence>
+        {profileSaveFeedback && (
+          <div className="fixed bottom-24 md:bottom-8 inset-x-4 flex justify-center pointer-events-none z-50">
+            <motion.div
+              key={profileSaveFeedback.key}
+              role="status"
+              aria-live="polite"
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 24, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                prefersReducedMotion
+                  ? undefined
+                  : { opacity: 0, y: 14, scale: 0.96, transition: { duration: 0.2, ease: 'easeIn' } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+              }
+              className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl border shadow-xl will-change-[transform,opacity] ${
+                isLight
+                  ? 'bg-white border-emerald-200 text-slate-900 shadow-[0_14px_34px_-8px_rgba(3,45,34,0.22)]'
+                  : 'bg-[#101B33] border-emerald-400/35 text-white shadow-[0_16px_40px_-8px_rgba(0,0,0,0.72)]'
+              }`}
+            >
+              <motion.span
+                initial={prefersReducedMotion ? false : { scale: 0.55, opacity: 0 }}
+                animate={{ scale: [0.55, 1.15, 1], opacity: 1 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.34, ease: [0.22, 1, 0.36, 1] }
+                }
+                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 will-change-transform ${
+                  isLight
+                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
+                    : 'bg-emerald-400 text-slate-950 shadow-sm shadow-emerald-400/25'
+                }`}
+              >
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <motion.path
+                    d="M5 12.5l4.5 4.5L19 7.5"
+                    initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
+                    animate={{ pathLength: 1, opacity: 1 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.32, delay: 0.1, ease: [0.22, 1, 0.36, 1] }
+                    }
+                  />
+                </svg>
+              </motion.span>
+              <span className="text-xs sm:text-sm font-bold tracking-tight">
+                {profileSaveFeedback.message}
+              </span>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

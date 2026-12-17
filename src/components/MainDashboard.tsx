@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'motion/react';
 import { Sidebar } from './Sidebar';
 import { MobileNav } from './MobileNav';
 import { LevelRoadmapModal } from './LevelRoadmapModal';
@@ -26,6 +26,7 @@ import { ProfileModal } from './ProfileModal';
 import { ExperienceFeedbackModal } from './ExperienceFeedbackModal';
 import { CloseMonthModal } from './CloseMonthModal';
 import { RollingProfileBadge } from './RollingProfileBadge';
+import { HeaderCurveOverlay } from './HeaderCurveOverlay';
 
 import { ProgressView } from './Views/ProgressView';
 import { AgendaView } from './Views/AgendaView';
@@ -42,11 +43,20 @@ import { NotificationsView } from './Views/NotificationsView';
 import { EventCalendarView } from './Views/EventCalendarView';
 
 import { useDeviceNotifications } from '../hooks/useDeviceNotifications';
+import { useIsDesktopViewport } from '../hooks/useIsDesktopViewport';
 import {
   checkAllAgendasForReminders,
+  checkAllCalendarEventsForReminders,
   checkAllHabitsForDeadlineReminders,
-  checkAllTargetsForReminders,
   checkAndTriggerMonthClosingDeviceNotification,
+  applySentPushDedupKeyLocally,
+  syncSentPushDedupKeysFromServer,
+  getClosedMonthKeys,
+  getMonthClosingStatus,
+  isCalendarEventFromEndedOrClosedMonth,
+  isTaskActiveUpToDate,
+  splitExpiredAndActiveCalendarEvents,
+  markMonthAsClosed,
   sendTestNotification,
 } from '../utils/notifications';
 import { TransactionSuccessModal } from './TransactionSuccessModal';
@@ -61,9 +71,20 @@ import {
   UserProfile, 
   NavTab,
   TargetItem,
+  TargetGoalCategory,
+  TargetGoalStatus,
+  TargetGoalType,
+  TargetSavingsFundingSource,
   AppAnnouncement,
   CalendarEvent
 } from '../types';
+import {
+  computeSavingsTargetStatus,
+  isSavingsTarget,
+  normalizeTargetCategory,
+  normalizeTargetItem,
+  normalizeTargetStatus,
+} from '../utils/targetUtils';
 import { 
   initialTasks, 
   initialHabits, 
@@ -77,11 +98,13 @@ import {
   getRealToday, 
   getDaysInMonth, 
   toISODateString, 
-  isTransactionToday
+  isTransactionToday,
+  MONTH_NAMES_ID,
+  MONTH_NAMES_SHORT_ID
 } from '../utils/dateUtils';
 import { getAvatarSignedUrl } from '../lib/avatarService';
 import { 
-  CheckCircle2, 
+  AlertCircle,
   Bell
 } from 'lucide-react';
 
@@ -115,7 +138,45 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     }
   });
 
-  const toggleTheme = () => {
+  const [toastState, setToastState] = useState<{
+    key: number;
+    message: string;
+    variant: 'success' | 'error';
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showToast = (msg: string, durationMs = 3000) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    const lower = msg.trim().toLowerCase();
+    const isError =
+      lower.startsWith('gagal') ||
+      lower.startsWith('akses ditolak') ||
+      lower.startsWith('pastikan') ||
+      lower.startsWith('izin notifikasi') ||
+      lower.startsWith('bulan untuk tanggal');
+    setToastState({
+      key: Date.now(),
+      message: msg,
+      variant: isError ? 'error' : 'success',
+    });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastState(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const toggleTheme = (silentOrEvent?: boolean | unknown) => {
+    const silent = silentOrEvent === true;
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
       try {
@@ -123,8 +184,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       } catch (e) {
         // ignore
       }
-      setToastMessage(`Mode ${next === 'light' ? 'Terang' : 'Gelap'} Aktif`);
-      setTimeout(() => setToastMessage(null), 2500);
+      if (!silent) {
+        showToast(`Mode ${next === 'light' ? 'Terang' : 'Gelap'} Aktif`, 2500);
+      }
       return next;
     });
   };
@@ -141,10 +203,21 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   }, [theme]);
 
   // Navigation & Loading State
+  const prefersReducedMotion = useReducedMotion();
+  const isDesktopViewport = useIsDesktopViewport();
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [settledTab, setSettledTab] = useState<NavTab | null>('dashboard');
+  const [returningFromTargets, setReturningFromTargets] = useState<boolean>(false);
+  const [returningToDashboard, setReturningToDashboard] = useState<boolean>(false);
   const [isInitialEntryLoading, setIsInitialEntryLoading] = useState<boolean>(true);
-  const [isTabTransitioning, setIsTabTransitioning] = useState<boolean>(false);
-  const tabTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'dashboard' || !returningFromTargets) return;
+    const raf = window.requestAnimationFrame(() => {
+      setReturningFromTargets(false);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeTab, returningFromTargets]);
 
   useEffect(() => {
     const entryTimer = setTimeout(() => {
@@ -153,8 +226,57 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
     return () => {
       clearTimeout(entryTimer);
-      if (tabTransitionTimerRef.current) {
-        clearTimeout(tabTransitionTimerRef.current);
+    };
+  }, []);
+
+  // Arahkan langsung ke halaman Tutup Bulan atau Kalender Acara saat pengguna mengklik notifikasi dari perangkat
+  useEffect(() => {
+    const openCloseMonthPage = () => {
+      setActiveTab('archive');
+      setIsCloseMonthModalOpen(true);
+    };
+
+    const openCalendarPage = () => {
+      setActiveTab('calendar');
+    };
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const openParam = params.get('open');
+      if (openParam === 'close-month') {
+        openCloseMonthPage();
+        window.history.replaceState({}, '', window.location.pathname);
+      } else if (openParam === 'calendar') {
+        openCalendarPage();
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    } catch {}
+
+    const handleCustomCloseMonth = () => openCloseMonthPage();
+    const handleCustomCalendar = () => openCalendarPage();
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'ASCEND_NOTIFICATION_ACTION') {
+        if (event.data?.action === 'close-month') {
+          openCloseMonthPage();
+        } else if (event.data?.action === 'calendar') {
+          openCalendarPage();
+        }
+      } else if (event.data?.type === 'ASCEND_PUSH_RECEIVED' && typeof event.data?.dedupKey === 'string') {
+        applySentPushDedupKeyLocally(event.data.dedupKey);
+      }
+    };
+
+    window.addEventListener('ascend-notification-open-close-month', handleCustomCloseMonth);
+    window.addEventListener('ascend-notification-open-calendar', handleCustomCalendar);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    return () => {
+      window.removeEventListener('ascend-notification-open-close-month', handleCustomCloseMonth);
+      window.removeEventListener('ascend-notification-open-calendar', handleCustomCalendar);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
     };
   }, []);
@@ -174,7 +296,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
   const [isAnnouncementsAdminOpen, setIsAnnouncementsAdminOpen] = useState(false);
   const [supabaseModalTab, setSupabaseModalTab] = useState<'login' | 'register' | 'account' | 'config' | 'migration' | undefined>(undefined);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const handleOpenSupabaseModal = (tab?: 'login' | 'register' | 'account' | 'config' | 'migration') => {
     if (tab) {
@@ -194,13 +315,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     }
   };
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 3500);
-  };
-
   const [realtimeStatus, setRealtimeStatus] = useState<string>('SUBSCRIBED');
 
   // Melacak waktu mutasi lokal untuk mencegah tabrakan / penimpaan (overwrite) oleh realtime Supabase
@@ -215,7 +329,28 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
   // App Data State with LocalStorage Initialization
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
-    if (initialProfile) return initialProfile;
+    const normalizeMonthName = (rawName: string | undefined, monthIdx: number): string => {
+      const trimmed = (rawName || '').trim();
+      if (!trimmed || trimmed.toLowerCase() === 'bulan berjalan') {
+        return MONTH_NAMES_ID[monthIdx] || realToday.monthName;
+      }
+      return trimmed;
+    };
+
+    if (initialProfile) {
+      const initMonthIdx =
+        typeof initialProfile.monthIndex === 'number' && initialProfile.monthIndex >= 0 && initialProfile.monthIndex <= 11
+          ? initialProfile.monthIndex
+          : realToday.monthIndex;
+      const initYear = initialProfile.year || realToday.year;
+      return {
+        ...initialProfile,
+        monthIndex: initMonthIdx,
+        year: initYear,
+        monthName: normalizeMonthName(initialProfile.monthName, initMonthIdx),
+        totalDaysInMonth: getDaysInMonth(initYear, initMonthIdx),
+      };
+    }
     const saved = localStorage.getItem('journalstream_user_profile');
     if (saved) {
       try {
@@ -225,7 +360,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         }
         const currentMonthIdx = parsed.monthIndex ?? realToday.monthIndex;
         const currentYear = parsed.year ?? realToday.year;
-        const currentMonthName = parsed.monthName || realToday.monthName;
+        const currentMonthName = normalizeMonthName(parsed.monthName, currentMonthIdx);
         const daysInM = getDaysInMonth(currentYear, currentMonthIdx);
 
         return sanitizeCachedProfile({
@@ -316,37 +451,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const [targets, setTargets] = useState<TargetItem[]>(() => {
     try {
       const saved = localStorage.getItem('journalstream_targets');
-      const parsed: TargetItem[] = saved ? JSON.parse(saved) : [];
-      const extrasRaw = localStorage.getItem('journalstream_target_extras');
-      const extras: Record<
-        string,
-        {
-          subtasks?: TargetItem['subtasks'];
-          streakDays?: number;
-          lastCompletedDate?: string;
-          completedDates?: string[];
-          celebratedWeeks?: string[];
-          deadlineDate?: string;
-          reminderMode?: TargetItem['reminderMode'];
-          reminderTime?: string;
-        }
-      > = extrasRaw ? JSON.parse(extrasRaw) : {};
-      const todayIso = toISODateString(new Date());
-      return parsed.map((t) => {
-        const ext = extras[t.id];
-        const mergedDates = t.completedDates ?? ext?.completedDates ?? (t.completed ? [t.lastCompletedDate || todayIso] : []);
-        return {
-          ...t,
-          subtasks: t.subtasks ?? ext?.subtasks,
-          streakDays: t.streakDays ?? ext?.streakDays,
-          lastCompletedDate: t.lastCompletedDate ?? ext?.lastCompletedDate,
-          completedDates: mergedDates,
-          celebratedWeeks: t.celebratedWeeks ?? ext?.celebratedWeeks,
-          deadlineDate: t.deadlineDate ?? ext?.deadlineDate,
-          reminderMode: t.reminderMode ?? ext?.reminderMode,
-          reminderTime: t.reminderTime ?? ext?.reminderTime,
-        };
-      });
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((t) => normalizeTargetItem(t));
     } catch {
       return [];
     }
@@ -354,13 +461,66 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>(() => {
     try {
       const saved = localStorage.getItem('journalstream_calendar_events');
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed)) return [];
+      const { activeEvents, removedEvents } = splitExpiredAndActiveCalendarEvents(parsed);
+      if (removedEvents.length > 0) {
+        localStorage.setItem('journalstream_calendar_events', JSON.stringify(activeEvents));
+      }
+      return activeEvents;
     } catch {
       return [];
     }
   });
   const [isCalendarTableMissing, setIsCalendarTableMissing] = useState<boolean>(false);
+  const deletedCalendarIdsRef = useRef<Set<string>>(new Set());
+
+  const pruneAndPersistCalendarEvents = (
+    rawEvents: CalendarEvent[],
+    userIdForCloud?: string
+  ): CalendarEvent[] => {
+    const { activeEvents, removedEvents } = splitExpiredAndActiveCalendarEvents(rawEvents);
+    if (removedEvents.length > 0) {
+      try {
+        localStorage.setItem('journalstream_calendar_events', JSON.stringify(activeEvents));
+      } catch {}
+
+      const targetUserId = userIdForCloud ?? currentUser?.id;
+      if (isSupabaseConfigured() && isValidSupabaseUserId(targetUserId)) {
+        const idsToDelete = removedEvents
+          .map((ev) => ev.id)
+          .filter((id) => !deletedCalendarIdsRef.current.has(id));
+        if (idsToDelete.length > 0) {
+          idsToDelete.forEach((id) => deletedCalendarIdsRef.current.add(id));
+          void dbService.deleteCalendarEvents(targetUserId, idsToDelete).catch(() => {});
+        }
+      }
+    }
+    return activeEvents;
+  };
   const [isLoadingFromSupabase, setIsLoadingFromSupabase] = useState<boolean>(() => isValidSupabaseUserId(currentUser?.id));
+
+  useEffect(() => {
+    if (prefersReducedMotion || isInitialEntryLoading || isLoadingFromSupabase) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSettledTab(activeTab);
+    }, 980);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, prefersReducedMotion, isInitialEntryLoading, isLoadingFromSupabase]);
+
+  const isPageRiseStaggering =
+    !prefersReducedMotion &&
+    activeTab !== 'dashboard' &&
+    activeTab !== 'agenda' &&
+    activeTab !== 'notifications' &&
+    activeTab !== 'settings' &&
+    activeTab !== 'profile' &&
+    activeTab !== 'finance' &&
+    !isInitialEntryLoading &&
+    !isLoadingFromSupabase &&
+    settledTab !== activeTab;
   const [announcements, setAnnouncements] = useState<AppAnnouncement[]>([]);
   const [isLoadingAnnouncements, setIsLoadingAnnouncements] = useState<boolean>(false);
   const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
@@ -401,9 +561,112 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     return active.filter((a) => !readAnnouncementIds.includes(a.id)).length;
   }, [announcements, readAnnouncementIds]);
 
-  // Otomatis tandai sebagai sudah dibaca saat pengguna membuka halaman notifikasi
+  const SEEN_REMINDERS_STORAGE_KEY = 'ascend_seen_reminder_keys_v1';
+  const [notificationMinuteTick, setNotificationMinuteTick] = useState<number>(() => Date.now());
   useEffect(() => {
-    if (activeTab === 'notifications' && announcements && announcements.length > 0) {
+    const timer = window.setInterval(() => {
+      setNotificationMinuteTick(Date.now());
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const currentReminderTodayIso = useMemo(
+    () => toISODateString(new Date(notificationMinuteTick)),
+    [notificationMinuteTick]
+  );
+
+  const [seenReminderState, setSeenReminderState] = useState<{ date: string; keys: string[] }>(() => {
+    const todayIso = toISODateString(new Date());
+    try {
+      const stored = localStorage.getItem(SEEN_REMINDERS_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && parsed.date === todayIso && Array.isArray(parsed.keys)) {
+          return { date: todayIso, keys: parsed.keys };
+        }
+      }
+    } catch {}
+    return { date: todayIso, keys: [] };
+  });
+
+  // Reset daftar pengingat yang sudah dilihat saat berganti hari
+  useEffect(() => {
+    if (seenReminderState.date !== currentReminderTodayIso) {
+      const nextState = { date: currentReminderTodayIso, keys: [] as string[] };
+      setSeenReminderState(nextState);
+      try {
+        localStorage.setItem(SEEN_REMINDERS_STORAGE_KEY, JSON.stringify(nextState));
+      } catch {}
+    }
+  }, [currentReminderTodayIso, seenReminderState.date]);
+
+  // Daftar kunci unik untuk setiap pengingat aktif yang muncul di halaman Pemberitahuan
+  const activeReminderKeys = useMemo(() => {
+    const now = new Date(notificationMinuteTick);
+    const todayIso = toISODateString(now);
+    const currentDay = now.getDate();
+    const currentHour = now.getHours();
+    const keys: string[] = [];
+
+    if (currentHour >= 10) {
+      const windowPhase = currentHour === 21 ? '21' : '10';
+      tasks.forEach((t) => {
+        if (isTaskActiveUpToDate(t, todayIso) && t.days?.[currentDay] !== 'done') {
+          keys.push(`agenda:${todayIso}:${windowPhase}:${t.id}`);
+        }
+      });
+    }
+
+    habits.forEach((h) => {
+      const doneToday =
+        h.completedToday ||
+        h.lastCompletedDate === todayIso ||
+        (Array.isArray(h.completedDates) && h.completedDates.includes(todayIso));
+      if (!doneToday) {
+        keys.push(`habit:${todayIso}:${h.id}`);
+      }
+    });
+
+    calendarEvents.forEach((ev) => {
+      if (!ev.completed && (ev.date || '').slice(0, 10) === todayIso) {
+        keys.push(`calendar:${todayIso}:${ev.id}`);
+      }
+    });
+
+    const monthClosing = getMonthClosingStatus(
+      userProfile.monthName,
+      userProfile.monthIndex,
+      userProfile.year,
+      tasks
+    );
+    if (monthClosing.isEndOfMonth && !monthClosing.isClosed) {
+      keys.push(`month-closing:${todayIso}:${userProfile.year}-${userProfile.monthIndex}`);
+    }
+
+    return keys;
+  }, [
+    notificationMinuteTick,
+    tasks,
+    habits,
+    calendarEvents,
+    userProfile.monthName,
+    userProfile.monthIndex,
+    userProfile.year,
+  ]);
+
+  const unseenReminderCount = useMemo(() => {
+    const seenSet =
+      seenReminderState.date === currentReminderTodayIso
+        ? new Set(seenReminderState.keys)
+        : new Set<string>();
+    return activeReminderKeys.filter((k) => !seenSet.has(k)).length;
+  }, [activeReminderKeys, seenReminderState, currentReminderTodayIso]);
+
+  // Otomatis tandai semua pengumuman & pengingat aktif sudah dilihat saat membuka halaman Pemberitahuan
+  useEffect(() => {
+    if (activeTab !== 'notifications') return;
+
+    if (announcements && announcements.length > 0) {
       const activeIds = announcements.filter((a) => a.isActive).map((a) => a.id);
       const hasUnread = activeIds.some((id) => !readAnnouncementIds.includes(id));
       if (hasUnread) {
@@ -417,7 +680,31 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         }
       }
     }
-  }, [activeTab, announcements, readAnnouncementIds]);
+
+    if (activeReminderKeys.length > 0) {
+      const existingKeys =
+        seenReminderState.date === currentReminderTodayIso ? seenReminderState.keys : [];
+      const existingSet = new Set(existingKeys);
+      const hasUnseen = activeReminderKeys.some((k) => !existingSet.has(k));
+      if (hasUnseen || seenReminderState.date !== currentReminderTodayIso) {
+        const mergedKeys = Array.from(new Set([...existingKeys, ...activeReminderKeys]));
+        const nextState = { date: currentReminderTodayIso, keys: mergedKeys };
+        setSeenReminderState(nextState);
+        try {
+          localStorage.setItem(SEEN_REMINDERS_STORAGE_KEY, JSON.stringify(nextState));
+        } catch (e) {
+          console.warn('Gagal menyimpan status lihat pengingat:', e);
+        }
+      }
+    }
+  }, [
+    activeTab,
+    announcements,
+    readAnnouncementIds,
+    activeReminderKeys,
+    seenReminderState,
+    currentReminderTodayIso,
+  ]);
 
   const [recentTransactionReceipt, setRecentTransactionReceipt] = useState<TransactionReceiptData | null>(null);
 
@@ -574,16 +861,18 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     localStorage.setItem('journalstream_habits', JSON.stringify(habits));
   }, [habits, isLoadingFromSupabase]);
 
-  // Pengawas Notifikasi Perangkat (Agenda, Kebiasaan, Target & Akhir Bulan)
+  // Pengawas Notifikasi (Agenda dalam app, serta Kalender, Kebiasaan & Akhir Bulan ke perangkat)
   // Berjalan di latar belakang setiap 10 detik dan seketika saat tab/layar aktif di seluruh aplikasi
   useEffect(() => {
+    if (isLoadingFromSupabase) return;
+
     const runCheck = () => {
       const inAppAgendaReminder = checkAllAgendasForReminders(tasks, realToday.day);
       if (inAppAgendaReminder) {
         showToast(inAppAgendaReminder.message);
       }
+      checkAllCalendarEventsForReminders(calendarEvents);
       checkAllHabitsForDeadlineReminders(habits);
-      checkAllTargetsForReminders(targets);
       void checkAndTriggerMonthClosingDeviceNotification(
         userProfile.monthName,
         userProfile.monthIndex,
@@ -613,7 +902,16 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [habits, targets, tasks, realToday.day, userProfile.monthName, userProfile.monthIndex, userProfile.year]);
+  }, [
+    isLoadingFromSupabase,
+    calendarEvents,
+    habits,
+    tasks,
+    realToday.day,
+    userProfile.monthName,
+    userProfile.monthIndex,
+    userProfile.year,
+  ]);
 
   useEffect(() => {
     if (isLoadingFromSupabase) return;
@@ -637,45 +935,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
   useEffect(() => {
     if (isLoadingFromSupabase) return;
-    localStorage.setItem('journalstream_targets', JSON.stringify(targets));
     try {
-      const extras: Record<
-        string,
-        {
-          subtasks?: TargetItem['subtasks'];
-          streakDays?: number;
-          lastCompletedDate?: string;
-          completedDates?: string[];
-          celebratedWeeks?: string[];
-          deadlineDate?: string;
-          reminderMode?: TargetItem['reminderMode'];
-          reminderTime?: string;
-        }
-      > = {};
-      targets.forEach((t) => {
-        if (
-          (t.subtasks && t.subtasks.length > 0) ||
-          (t.streakDays && t.streakDays > 0) ||
-          t.lastCompletedDate ||
-          (t.completedDates && t.completedDates.length > 0) ||
-          (t.celebratedWeeks && t.celebratedWeeks.length > 0) ||
-          t.deadlineDate ||
-          t.reminderMode ||
-          t.reminderTime
-        ) {
-          extras[t.id] = {
-            subtasks: t.subtasks,
-            streakDays: t.streakDays,
-            lastCompletedDate: t.lastCompletedDate,
-            completedDates: t.completedDates,
-            celebratedWeeks: t.celebratedWeeks,
-            deadlineDate: t.deadlineDate,
-            reminderMode: t.reminderMode,
-            reminderTime: t.reminderTime,
-          };
-        }
-      });
-      localStorage.setItem('journalstream_target_extras', JSON.stringify(extras));
+      localStorage.setItem('journalstream_targets', JSON.stringify(targets));
+      localStorage.removeItem('journalstream_target_extras');
     } catch {}
   }, [targets, isLoadingFromSupabase]);
 
@@ -685,6 +947,39 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       localStorage.setItem('journalstream_calendar_events', JSON.stringify(calendarEvents));
     } catch {}
   }, [calendarEvents, isLoadingFromSupabase]);
+
+  // Hapus otomatis jadwal kalender dari bulan yang sudah selesai atau sudah ditutup
+  useEffect(() => {
+    if (isLoadingFromSupabase) return;
+
+    const pruneActiveCalendarEvents = () => {
+      setCalendarEvents((prev) => {
+        const { activeEvents, removedEvents } = splitExpiredAndActiveCalendarEvents(prev);
+        if (removedEvents.length === 0) return prev;
+        return pruneAndPersistCalendarEvents(prev, currentUser?.id);
+      });
+    };
+
+    pruneActiveCalendarEvents();
+    const interval = setInterval(pruneActiveCalendarEvents, 60_000);
+
+    const handleCheckOnResume = () => {
+      if (document.visibilityState === 'visible') {
+        pruneActiveCalendarEvents();
+      }
+    };
+
+    window.addEventListener('ascend-month-closed-updated', pruneActiveCalendarEvents);
+    window.addEventListener('focus', pruneActiveCalendarEvents);
+    document.addEventListener('visibilitychange', handleCheckOnResume);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('ascend-month-closed-updated', pruneActiveCalendarEvents);
+      window.removeEventListener('focus', pruneActiveCalendarEvents);
+      document.removeEventListener('visibilitychange', handleCheckOnResume);
+    };
+  }, [isLoadingFromSupabase, currentUser?.id]);
 
   const handleResetToCleanState = () => {
     setUserProfile({
@@ -757,58 +1052,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     }
     if (data.targets !== undefined) {
       if (sourceTable !== 'targets' || now - lastMutationTimeRef.current.targets > MUTATION_PROTECT_MS) {
-        try {
-          const extrasRaw = localStorage.getItem('journalstream_target_extras');
-          const extras: Record<
-            string,
-            {
-              subtasks?: TargetItem['subtasks'];
-              streakDays?: number;
-              lastCompletedDate?: string;
-              completedDates?: string[];
-              celebratedWeeks?: string[];
-              deadlineDate?: string;
-              reminderMode?: TargetItem['reminderMode'];
-              reminderTime?: string;
-            }
-          > = extrasRaw ? JSON.parse(extrasRaw) : {};
-          const todayIso = toISODateString(new Date());
-          setTargets(
-            data.targets.map((t) => {
-              const ext = extras[t.id];
-              const completedDates =
-                ext?.completedDates ?? t.completedDates ?? (t.completed ? [ext?.lastCompletedDate || todayIso] : []);
-              if (!ext) return { ...t, completedDates };
-              const subtasks = ext.subtasks;
-              const extraMeta = {
-                streakDays: ext.streakDays ?? t.streakDays,
-                lastCompletedDate: ext.lastCompletedDate ?? t.lastCompletedDate,
-                completedDates,
-                celebratedWeeks: ext.celebratedWeeks ?? t.celebratedWeeks,
-                deadlineDate: ext.deadlineDate ?? t.deadlineDate,
-                reminderMode: ext.reminderMode ?? t.reminderMode,
-                reminderTime: ext.reminderTime ?? t.reminderTime,
-              };
-              if (subtasks && subtasks.length > 0) {
-                const doneCount = subtasks.filter((s) => s.completed).length;
-                return {
-                  ...t,
-                  ...extraMeta,
-                  subtasks,
-                  targetCount: subtasks.length,
-                  currentCount: doneCount,
-                  completed: doneCount === subtasks.length,
-                };
-              }
-              return {
-                ...t,
-                ...extraMeta,
-              };
-            })
-          );
-        } catch {
-          setTargets(data.targets);
-        }
+        setTargets(data.targets.map((t) => normalizeTargetItem(t)));
       }
     }
     if (data.calendarEventsTableMissing !== undefined) {
@@ -817,7 +1061,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     if (data.calendarEvents !== undefined) {
       if (sourceTable !== 'calendar_events' || now - lastMutationTimeRef.current.calendar > MUTATION_PROTECT_MS) {
         if (!data.calendarEventsTableMissing) {
-          setCalendarEvents(data.calendarEvents);
+          setCalendarEvents(pruneAndPersistCalendarEvents(data.calendarEvents, currentUser?.id));
         }
       }
     }
@@ -845,7 +1089,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
     // Mengambil (SELECT) data lengkap dari Supabase (wallets, agendas, journals, habits, targets, user_profiles)
     dbService.fetchAllUserData(currentUser.id)
-      .then((cloudData) => {
+      .then(async (cloudData) => {
         if (!isMounted || !cloudData) return;
 
         // Pastikan state aplikasi (saldo, agenda, jurnal) diisi (set state) langsung dari hasil pengambilan data Supabase
@@ -857,6 +1101,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         } else if (cloudData.transactions) {
           const compSavings = cloudData.transactions.reduce((sum, t) => {
             if (t.type === 'savings_deposit') return sum + t.amount;
+            if (t.type === 'target_savings_deposit' && t.fundingSource === 'savings') return sum - t.amount;
             if (t.type === 'savings_withdrawal' || (t.type === 'withdrawal' && t.category?.toLowerCase().includes('tabung'))) return sum - t.amount;
             return sum;
           }, 0);
@@ -869,7 +1114,20 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           setTasks(cloudData.tasks);
         }
         if (cloudData.quickNotes !== undefined) {
-          setQuickNotes(cloudData.quickNotes);
+          try {
+            const noteExtrasRaw = localStorage.getItem('journalstream_note_extras');
+            const noteExtras: Record<string, Partial<QuickNote>> = noteExtrasRaw
+              ? JSON.parse(noteExtrasRaw)
+              : {};
+            setQuickNotes(
+              cloudData.quickNotes.map((n) => {
+                const ext = noteExtras[n.id];
+                return ext ? { ...n, ...ext, id: n.id, text: n.text || ext.text || '' } : n;
+              })
+            );
+          } catch {
+            setQuickNotes(cloudData.quickNotes);
+          }
         }
         if (cloudData.habits !== undefined) {
           const todayIso = toISODateString(new Date());
@@ -879,65 +1137,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           })));
         }
         if (cloudData.targets !== undefined) {
-          try {
-            const extrasRaw = localStorage.getItem('journalstream_target_extras');
-            const extras: Record<
-              string,
-              {
-                subtasks?: TargetItem['subtasks'];
-                streakDays?: number;
-                lastCompletedDate?: string;
-                completedDates?: string[];
-                celebratedWeeks?: string[];
-                deadlineDate?: string;
-                reminderMode?: TargetItem['reminderMode'];
-                reminderTime?: string;
-              }
-            > = extrasRaw ? JSON.parse(extrasRaw) : {};
-            const todayIso = toISODateString(new Date());
-            setTargets(
-              cloudData.targets.map((t) => {
-                const ext = extras[t.id];
-                const completedDates =
-                  ext?.completedDates ?? t.completedDates ?? (t.completed ? [ext?.lastCompletedDate || todayIso] : []);
-                if (!ext) return { ...t, completedDates };
-                const subtasks = ext.subtasks;
-                const extraMeta = {
-                  streakDays: ext.streakDays ?? t.streakDays,
-                  lastCompletedDate: ext.lastCompletedDate ?? t.lastCompletedDate,
-                  completedDates,
-                  celebratedWeeks: ext.celebratedWeeks ?? t.celebratedWeeks,
-                  deadlineDate: ext.deadlineDate ?? t.deadlineDate,
-                  reminderMode: ext.reminderMode ?? t.reminderMode,
-                  reminderTime: ext.reminderTime ?? t.reminderTime,
-                };
-                if (subtasks && subtasks.length > 0) {
-                  const doneCount = subtasks.filter((s) => s.completed).length;
-                  return {
-                    ...t,
-                    ...extraMeta,
-                    subtasks,
-                    targetCount: subtasks.length,
-                    currentCount: doneCount,
-                    completed: doneCount === subtasks.length,
-                  };
-                }
-                return {
-                  ...t,
-                  ...extraMeta,
-                };
-              })
-            );
-          } catch {
-            setTargets(cloudData.targets);
-          }
+          setTargets(cloudData.targets.map((t) => normalizeTargetItem(t)));
         }
         if (cloudData.calendarEventsTableMissing !== undefined) {
           setIsCalendarTableMissing(Boolean(cloudData.calendarEventsTableMissing));
         }
         if (cloudData.calendarEvents !== undefined && !cloudData.calendarEventsTableMissing) {
           if (Date.now() - lastMutationTimeRef.current.calendar > 5000) {
-            setCalendarEvents(cloudData.calendarEvents);
+            setCalendarEvents(pruneAndPersistCalendarEvents(cloudData.calendarEvents, currentUser.id));
           }
         }
         if (cloudData.userProfile) {
@@ -961,14 +1168,20 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
               notificationPermission: prev.notificationPermission ?? cloudData.userProfile?.notificationPermission ?? currentUser?.user_metadata?.notification_permission,
               onboardingCompleted: prev.onboardingCompleted ?? cloudData.userProfile?.onboardingCompleted ?? Boolean(currentUser?.user_metadata?.onboarding_completed),
               email: currentUser?.email || cloudData.userProfile?.email || prev.email,
-              monthIndex: prev.monthIndex ?? realToday.monthIndex,
-              year: prev.year ?? realToday.year,
-              monthName: prev.monthName || realToday.monthName,
-              totalDaysInMonth: prev.totalDaysInMonth || realToday.totalDaysInMonth,
+              monthIndex: prev.monthIndex ?? cloudData.userProfile?.monthIndex ?? realToday.monthIndex,
+              year: prev.year ?? cloudData.userProfile?.year ?? realToday.year,
+              monthName:
+                prev.monthName && prev.monthName.toLowerCase() !== 'bulan berjalan'
+                  ? prev.monthName
+                  : cloudData.userProfile?.monthName && cloudData.userProfile.monthName.toLowerCase() !== 'bulan berjalan'
+                  ? cloudData.userProfile.monthName
+                  : MONTH_NAMES_ID[prev.monthIndex ?? realToday.monthIndex],
+              totalDaysInMonth: prev.totalDaysInMonth || cloudData.userProfile?.totalDaysInMonth || realToday.totalDaysInMonth,
               selectedDay: prev.selectedDay || realToday.day,
             };
           });
         }
+        await syncSentPushDedupKeysFromServer();
       })
       .catch((err) => {
         console.warn('Gagal memuat data dari Supabase:', err);
@@ -1067,44 +1280,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     };
   }, [currentUser]);
 
-  // Auto-sync target progress based on tasks and habits
-  useEffect(() => {
-    const currentDay = userProfile.selectedDay || realToday.day;
-    const doneTasksToday = tasks.filter((t) => t.days[currentDay] === 'done').length;
-    const doneHabitsToday = habits.filter((h) => h.completedToday).length;
-
-    setTargets((prevTargets) => {
-      let hasChanged = false;
-      const updated = prevTargets.map((target) => {
-        if (target.subtasks && target.subtasks.length > 0) {
-          return target;
-        }
-        if (!target.isManual && (target.autoTrack === 'today_tasks' || (target.autoTrack as string) === 'daily_tasks')) {
-          if (target.currentCount !== doneTasksToday) {
-            hasChanged = true;
-            return {
-              ...target,
-              currentCount: doneTasksToday,
-              completed: doneTasksToday >= target.targetCount,
-            };
-          }
-        } else if (!target.isManual && (target.autoTrack === 'today_habits' || (target.autoTrack as string) === 'daily_habits')) {
-          if (target.currentCount !== doneHabitsToday) {
-            hasChanged = true;
-            return {
-              ...target,
-              currentCount: doneHabitsToday,
-              completed: doneHabitsToday >= target.targetCount,
-            };
-          }
-        }
-        return target;
-      });
-
-      return hasChanged ? updated : prevTargets;
-    });
-  }, [tasks, habits, userProfile.selectedDay, realToday.day]);
-
   const levelProgress = useMemo(() => {
     return getUserLevelProgress(
       tasks,
@@ -1115,123 +1290,202 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     );
   }, [tasks, habits, userProfile.streakDays, userProfile.selectedDay, realToday.day, targets]);
 
-  const applyTargetCompletionStreak = (target: TargetItem, willBeCompleted: boolean): Pick<TargetItem, 'streakDays' | 'lastCompletedDate'> => {
-    const todayIso = toISODateString(new Date());
-    const yesterdayIso = toISODateString(new Date(Date.now() - 86400000));
-    const currentStreak = target.streakDays || 0;
+  const handleAddTarget = (newTarget: {
+    title: string;
+    targetType: TargetGoalType;
+    category: TargetGoalCategory;
+    status: TargetGoalStatus;
+    targetAmount?: number;
+    deadlineDate?: string;
+  }) => {
+    lastMutationTimeRef.current.targets = Date.now();
+    const category = normalizeTargetCategory(newTarget.category);
+    const nowIso = new Date().toISOString();
+    const isSavings = newTarget.targetType === 'savings';
+    const cleanDeadline = newTarget.deadlineDate?.trim() || undefined;
 
-    if (willBeCompleted) {
-      if (target.lastCompletedDate === todayIso) {
-        return { streakDays: Math.max(1, currentStreak), lastCompletedDate: todayIso };
+    if (isSavings) {
+      const targetAmount = Math.max(1, Math.round(Number(newTarget.targetAmount) || 0));
+      const status = normalizeTargetStatus(newTarget.status);
+      const item: TargetItem = {
+        id: 'target_' + Date.now(),
+        title: newTarget.title.trim(),
+        targetType: 'savings',
+        category,
+        status,
+        targetAmount,
+        savedAmount: 0,
+        deadlineDate: cleanDeadline,
+        completed: false,
+        period: 'savings',
+        targetCount: targetAmount,
+        currentCount: 0,
+        unit: status,
+        isManual: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setTargets((prev) => [item, ...prev]);
+      if (currentUser?.id) {
+        dbService.upsertTarget(currentUser.id, item).catch(console.warn);
       }
-      const nextStreak = target.lastCompletedDate === yesterdayIso ? currentStreak + 1 : currentStreak > 0 && !target.lastCompletedDate ? currentStreak + 1 : 1;
-      return { streakDays: nextStreak, lastCompletedDate: todayIso };
+      showToast(`Target tabungan "${item.title}" ditambahkan dan tersinkronisasi ke Finansial!`);
+      return;
     }
 
-    if (target.lastCompletedDate === todayIso) {
-      return { streakDays: Math.max(0, currentStreak - 1), lastCompletedDate: undefined };
-    }
-    return { streakDays: currentStreak, lastCompletedDate: target.lastCompletedDate };
-  };
-
-  const handleToggleTarget = (id: string) => {
-    lastMutationTimeRef.current.targets = Date.now();
-    const todayIso = toISODateString(new Date());
-    setTargets((prev) =>
-      prev.map((t) => {
-        if (t.id === id) {
-          const existingDates = Array.isArray(t.completedDates) ? t.completedDates : [];
-          const isDoneToday = existingDates.includes(todayIso) || Boolean(t.completed);
-          const willBeCompleted = !isDoneToday;
-          const nextCompletedDates = willBeCompleted
-            ? Array.from(new Set([...existingDates, todayIso]))
-            : existingDates.filter((d) => d !== todayIso);
-
-          if (willBeCompleted) {
-            if (t.deadlineDate && todayIso < t.deadlineDate) {
-              showToast(`Wah ngeri! Target "${t.title}" tercapai lebih cepat! Kamu luar biasa!`);
-            } else if (t.deadlineDate && todayIso === t.deadlineDate) {
-              showToast(`Target "${t.title}" tercapai sesuai waktunya! Terus pertahankan semangatmu!`);
-            } else {
-              showToast(`Hebat! Target "${t.title}" berhasil dicapai.`);
-            }
-          }
-          const streakPatch = applyTargetCompletionStreak(t, willBeCompleted);
-          const updatedSubtasks =
-            t.subtasks && t.subtasks.length > 0
-              ? t.subtasks.map((s) => ({ ...s, completed: willBeCompleted }))
-              : t.subtasks;
-          const updated: TargetItem = {
-            ...t,
-            ...streakPatch,
-            subtasks: updatedSubtasks,
-            completedDates: nextCompletedDates,
-            completed: willBeCompleted,
-            currentCount:
-              updatedSubtasks && updatedSubtasks.length > 0
-                ? willBeCompleted
-                  ? updatedSubtasks.length
-                  : 0
-                : willBeCompleted
-                  ? t.currentCount >= t.targetCount
-                    ? t.currentCount
-                    : t.targetCount
-                  : t.currentCount,
-          };
-          if (currentUser?.id) {
-            dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
-          }
-          return updated;
-        }
-        return t;
-      })
-    );
-  };
-
-  const handleUpdateTargetCount = (id: string, newCount: number) => {
-    lastMutationTimeRef.current.targets = Date.now();
-    const safeCount = Math.max(0, newCount);
-    setTargets((prev) =>
-      prev.map((t) => {
-        if (t.id === id) {
-          const willBeCompleted = safeCount >= t.targetCount;
-          const streakPatch =
-            willBeCompleted && !t.completed
-              ? applyTargetCompletionStreak(t, true)
-              : { streakDays: t.streakDays, lastCompletedDate: t.lastCompletedDate };
-          const updated: TargetItem = {
-            ...t,
-            ...streakPatch,
-            currentCount: safeCount,
-            completed: t.completed && safeCount < t.targetCount ? false : willBeCompleted ? true : t.completed,
-            isManual: true,
-          };
-          if (currentUser?.id) {
-            dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
-          }
-          return updated;
-        }
-        return t;
-      })
-    );
-  };
-
-  const handleAddTarget = (newTarget: Omit<TargetItem, 'id' | 'createdAt'>) => {
-    lastMutationTimeRef.current.targets = Date.now();
-    const todayIso = toISODateString(new Date());
+    const status = normalizeTargetStatus(newTarget.status);
     const item: TargetItem = {
-      ...newTarget,
       id: 'target_' + Date.now(),
-      createdAt: new Date().toISOString(),
-      streakDays: newTarget.completed ? 1 : 0,
-      lastCompletedDate: newTarget.completed ? todayIso : undefined,
-      completedDates: newTarget.completed ? [todayIso] : [],
+      title: newTarget.title.trim(),
+      targetType: 'life',
+      category,
+      status,
+      deadlineDate: cleanDeadline,
+      completed: false,
+      period: 'long_term',
+      targetCount: 1,
+      currentCount: 0,
+      unit: status,
+      isManual: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setTargets((prev) => [item, ...prev]);
     if (currentUser?.id) {
       dbService.upsertTarget(currentUser.id, item).catch(console.warn);
     }
-    showToast(`Target "${newTarget.title}" berhasil ditambahkan!`);
+    showToast(`Target "${item.title}" berhasil ditambahkan!`);
+  };
+
+  const handleUpdateTarget = (
+    id: string,
+    updates: {
+      title: string;
+      targetType: TargetGoalType;
+      category: TargetGoalCategory;
+      status: TargetGoalStatus;
+      targetAmount?: number;
+      deadlineDate?: string;
+    }
+  ) => {
+    lastMutationTimeRef.current.targets = Date.now();
+    const nextCategory = normalizeTargetCategory(updates.category);
+    const nextTitle = updates.title.trim();
+    const nowIso = new Date().toISOString();
+    const isSavings = updates.targetType === 'savings';
+    const nextDeadline = updates.deadlineDate?.trim() || undefined;
+
+    setTargets((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+
+        if (isSavings) {
+          const existingSaved = Math.max(0, Number(t.savedAmount ?? t.currentCount ?? 0) || 0);
+          const nextTargetAmount = Math.max(
+            1,
+            Math.round(Number(updates.targetAmount ?? t.targetAmount ?? t.targetCount ?? 1) || 1)
+          );
+          const nextStatus = normalizeTargetStatus(updates.status);
+          const achieved = existingSaved >= nextTargetAmount;
+          const updated: TargetItem = {
+            ...t,
+            title: nextTitle || t.title,
+            targetType: 'savings',
+            category: nextCategory,
+            status: nextStatus,
+            targetAmount: nextTargetAmount,
+            savedAmount: existingSaved,
+            deadlineDate: nextDeadline,
+            completed: achieved,
+            period: 'savings',
+            targetCount: nextTargetAmount,
+            currentCount: existingSaved,
+            unit: nextStatus,
+            isManual: true,
+            updatedAt: nowIso,
+          };
+          if (currentUser?.id) {
+            dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
+          }
+          showToast(`Target tabungan "${updated.title}" diperbarui (${nextStatus}).`);
+          return updated;
+        }
+
+        const nextStatus = normalizeTargetStatus(updates.status);
+        const achieved = Boolean(t.completed);
+        const updated: TargetItem = {
+          ...t,
+          title: nextTitle || t.title,
+          targetType: 'life',
+          category: nextCategory,
+          status: nextStatus,
+          targetAmount: undefined,
+          savedAmount: undefined,
+          deadlineDate: nextDeadline,
+          completed: achieved,
+          period: 'long_term',
+          targetCount: 1,
+          currentCount: achieved ? 1 : 0,
+          unit: nextStatus,
+          isManual: true,
+          updatedAt: nowIso,
+        };
+        if (currentUser?.id) {
+          dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
+        }
+        showToast(`Target "${updated.title}" diperbarui (${nextStatus}).`);
+        return updated;
+      })
+    );
+  };
+
+  const handleUpdateTargetStatus = (id: string, status: TargetGoalStatus) => {
+    lastMutationTimeRef.current.targets = Date.now();
+    const nextStatus = normalizeTargetStatus(status);
+    const nowIso = new Date().toISOString();
+
+    setTargets((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        if (t.status === nextStatus) return t;
+        const isSavings = isSavingsTarget(t);
+        const targetAmt = Math.max(1, Number(t.targetAmount ?? t.targetCount ?? 1) || 1);
+        const savedAmt = Math.max(0, Number(t.savedAmount ?? t.currentCount ?? 0) || 0);
+        const achieved = isSavings ? savedAmt >= targetAmt : Boolean(t.completed);
+        const updated: TargetItem = isSavings
+          ? {
+              ...t,
+              targetType: 'savings',
+              status: nextStatus,
+              completed: achieved,
+              period: 'savings',
+              targetAmount: targetAmt,
+              savedAmount: savedAmt,
+              targetCount: targetAmt,
+              currentCount: savedAmt,
+              unit: nextStatus,
+              isManual: true,
+              updatedAt: nowIso,
+            }
+          : {
+              ...t,
+              targetType: 'life',
+              status: nextStatus,
+              completed: achieved,
+              period: 'long_term',
+              targetCount: 1,
+              currentCount: achieved ? 1 : 0,
+              unit: nextStatus,
+              isManual: true,
+              updatedAt: nowIso,
+            };
+        if (currentUser?.id) {
+          dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
+        }
+        showToast(`Status "${t.title}" diubah menjadi ${nextStatus}.`);
+        return updated;
+      })
+    );
   };
 
   const handleDeleteTarget = (id: string) => {
@@ -1240,61 +1494,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     if (currentUser?.id) {
       dbService.deleteTarget(currentUser.id, id).catch(console.warn);
     }
-  };
-
-  const handleToggleTargetSubTask = (targetId: string, subTaskId: string) => {
-    lastMutationTimeRef.current.targets = Date.now();
-    setTargets((prev) =>
-      prev.map((t) => {
-        if (t.id !== targetId || !t.subtasks) return t;
-        const nextSubtasks = t.subtasks.map((s) => (s.id === subTaskId ? { ...s, completed: !s.completed } : s));
-        const doneCount = nextSubtasks.filter((s) => s.completed).length;
-        const allDone = nextSubtasks.length > 0 && doneCount === nextSubtasks.length;
-        const streakPatch =
-          allDone !== Boolean(t.completed)
-            ? applyTargetCompletionStreak(t, allDone)
-            : { streakDays: t.streakDays, lastCompletedDate: t.lastCompletedDate };
-        if (allDone && !t.completed) {
-          showToast(`Semua sub-tugas "${t.title}" selesai!`);
-        }
-        const updated: TargetItem = {
-          ...t,
-          ...streakPatch,
-          subtasks: nextSubtasks,
-          targetCount: nextSubtasks.length,
-          currentCount: doneCount,
-          completed: allDone,
-          isManual: true,
-        };
-        if (currentUser?.id) {
-          dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
-        }
-        return updated;
-      })
-    );
-  };
-
-  const handleDeleteTargetSubTask = (targetId: string, subTaskId: string) => {
-    lastMutationTimeRef.current.targets = Date.now();
-    setTargets((prev) =>
-      prev.map((t) => {
-        if (t.id !== targetId || !t.subtasks) return t;
-        const nextSubtasks = t.subtasks.filter((s) => s.id !== subTaskId);
-        const doneCount = nextSubtasks.filter((s) => s.completed).length;
-        const allDone = nextSubtasks.length > 0 && doneCount === nextSubtasks.length;
-        const updated: TargetItem = {
-          ...t,
-          subtasks: nextSubtasks,
-          targetCount: nextSubtasks.length > 0 ? nextSubtasks.length : Math.max(1, t.targetCount),
-          currentCount: nextSubtasks.length > 0 ? doneCount : t.currentCount,
-          completed: nextSubtasks.length > 0 ? allDone : false,
-        };
-        if (currentUser?.id) {
-          dbService.upsertTarget(currentUser.id, updated).catch(console.warn);
-        }
-        return updated;
-      })
-    );
+    showToast('Target berhasil dihapus.');
   };
 
   const isAdmin = checkIsAdminUser(currentUser, userProfile);
@@ -1323,19 +1523,18 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       return;
     }
     if (tab === activeTab) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       return;
     }
-    if (tabTransitionTimerRef.current) {
-      clearTimeout(tabTransitionTimerRef.current);
+    if (tab === 'dashboard' && activeTab !== 'dashboard') {
+      setReturningToDashboard(true);
+      setReturningFromTargets(activeTab === 'targets');
+    } else {
+      if (returningToDashboard) setReturningToDashboard(false);
+      if (returningFromTargets) setReturningFromTargets(false);
     }
     setActiveTab(tab);
-    setIsTabTransitioning(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    tabTransitionTimerRef.current = setTimeout(() => {
-      setIsTabTransitioning(false);
-      tabTransitionTimerRef.current = null;
-    }, 750);
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleAddTask = async (newTask: Task): Promise<void> => {
@@ -1392,6 +1591,11 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const handleSaveCalendarEvent = async (
     event: CalendarEvent
   ): Promise<{ ok: boolean; error?: string; tableMissing?: boolean }> => {
+    if (isCalendarEventFromEndedOrClosedMonth(event.date)) {
+      const msg = 'Bulan untuk tanggal tersebut sudah berakhir atau ditutup.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
     lastMutationTimeRef.current.calendar = Date.now();
     const prevSnapshot = calendarEvents;
     const exists = prevSnapshot.some((item) => item.id === event.id);
@@ -1491,9 +1695,10 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     const res = await dbService.fetchCalendarEvents(currentUser?.id);
     setIsCalendarTableMissing(res.tableMissing);
     if (!res.error && !res.tableMissing) {
-      setCalendarEvents(res.events);
+      const activeEvents = pruneAndPersistCalendarEvents(res.events, currentUser?.id);
+      setCalendarEvents(activeEvents);
       try {
-        localStorage.setItem('journalstream_calendar_events', JSON.stringify(res.events));
+        localStorage.setItem('journalstream_calendar_events', JSON.stringify(activeEvents));
       } catch {}
     } else if (res.error && !res.tableMissing) {
       showToast(`Gagal memuat kalender: ${res.error}`);
@@ -1552,7 +1757,9 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     if (currentUser?.id) {
       dbService.upsertHabit(currentUser.id, newHabit)
         .then(() => showToast('Kebiasaan tersimpan di cloud!'))
-        .catch(console.warn);
+        .catch(() => showToast('Kebiasaan berhasil disimpan!'));
+    } else {
+      showToast('Kebiasaan berhasil disimpan!');
     }
   };
 
@@ -1648,38 +1855,227 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     }
   };
 
-  const handleDeleteTransaction = (id: string) => {
+  const handleFundSavingsTarget = (params: {
+    targetId: string;
+    amount: number;
+    source: TargetSavingsFundingSource;
+    note?: string;
+    dateIso?: string;
+  }): { ok: boolean; error?: string; completedNow?: boolean } => {
+    const cleanAmount = Math.round(Number(params.amount) || 0);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { ok: false, error: 'Masukkan nominal dana yang valid (lebih dari 0).' };
+    }
+
+    const target = targets.find((t) => t.id === params.targetId && isSavingsTarget(t));
+    if (!target) {
+      return { ok: false, error: 'Target tabungan tidak ditemukan.' };
+    }
+
+    if (params.source === 'cash' && cleanAmount > totalBalance) {
+      return { ok: false, error: 'Nominal melebihi saldo Kas Belanja yang tersedia.' };
+    }
+    if (params.source === 'savings' && cleanAmount > savingsBalance) {
+      return { ok: false, error: 'Nominal melebihi saldo Tabungan Biasa yang tersedia.' };
+    }
+
     lastMutationTimeRef.current.wallets = Date.now();
+    lastMutationTimeRef.current.targets = Date.now();
+
+    const prevSaved = Math.max(0, Number(target.savedAmount ?? target.currentCount ?? 0) || 0);
+    const targetGoalAmount = Math.max(1, Number(target.targetAmount ?? target.targetCount ?? 1) || 1);
+    const nextSaved = prevSaved + cleanAmount;
+    const nextStatus = computeSavingsTargetStatus(nextSaved, targetGoalAmount, target.status);
+    const achievedNow = nextSaved >= targetGoalAmount && prevSaved < targetGoalAmount;
+    const nowIso = new Date().toISOString();
+
+    const updatedTarget: TargetItem = {
+      ...target,
+      targetType: 'savings',
+      period: 'savings',
+      targetAmount: targetGoalAmount,
+      savedAmount: nextSaved,
+      targetCount: targetGoalAmount,
+      currentCount: nextSaved,
+      status: nextStatus,
+      unit: nextStatus,
+      completed: nextSaved >= targetGoalAmount,
+      updatedAt: nowIso,
+    };
+
+    let nextTotalBalance = totalBalance;
+    let nextSavingsBalance = savingsBalance;
+    let sourceCategory = 'Setoran Langsung Target';
+    if (params.source === 'cash') {
+      nextTotalBalance = Math.max(0, totalBalance - cleanAmount);
+      sourceCategory = 'Pindah Kas ke Target';
+    } else if (params.source === 'savings') {
+      nextSavingsBalance = Math.max(0, savingsBalance - cleanAmount);
+      sourceCategory = 'Pindah Tabungan ke Target';
+    }
+
+    const todayIso = toISODateString(new Date());
+    const dateIso = params.dateIso || todayIso;
+    const selectedD = new Date(`${dateIso}T12:00:00`);
+    const day = selectedD.getDate();
+    const month = MONTH_NAMES_SHORT_ID[selectedD.getMonth()];
+    const formattedDate = !isNaN(day) && month ? `${day} ${month}` : 'Hari ini';
+    const timestamp = dateIso === todayIso || isNaN(selectedD.getTime()) ? Date.now() : selectedD.getTime();
+
+    const defaultTitle =
+      params.source === 'cash'
+        ? `Pindah dari Kas ke ${target.title}`
+        : params.source === 'savings'
+        ? `Pindah dari Tabungan ke ${target.title}`
+        : `Setoran ke ${target.title}`;
+
+    const newTx: Transaction = {
+      id: `tx-target-${Date.now()}`,
+      title: params.note?.trim() || defaultTitle,
+      amount: cleanAmount,
+      type: 'target_savings_deposit',
+      category: sourceCategory,
+      date: formattedDate,
+      timestamp,
+      affectsCash: params.source === 'cash',
+      targetId: target.id,
+      targetTitle: target.title,
+      fundingSource: params.source,
+    };
+
+    const updatedTransactions = [newTx, ...transactions];
+
+    setTargets((prev) => prev.map((t) => (t.id === target.id ? updatedTarget : t)));
+    setTransactions(updatedTransactions);
+    setTotalBalance(nextTotalBalance);
+    setSavingsBalance(nextSavingsBalance);
+
+    const now = new Date();
+    const formattedDateTime =
+      now.toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }) + ' WIB';
+
+    setRecentTransactionReceipt({
+      id: newTx.id,
+      userName: userProfile.name || currentUser?.email || 'Pengguna ASCEND',
+      category: 'Tabungan Target',
+      type: sourceCategory,
+      title: `${target.title}${params.note?.trim() ? ` (${params.note.trim()})` : ''}`,
+      amount: cleanAmount,
+      currencySymbol: userProfile.currencySymbol || 'Rp',
+      dateTime: formattedDateTime,
+      balanceBefore: prevSaved,
+      balanceAfter: nextSaved,
+    });
+
+    if (currentUser?.id) {
+      Promise.all([
+        dbService.upsertTarget(currentUser.id, updatedTarget),
+        dbService.syncWallet(currentUser.id, nextTotalBalance, updatedTransactions, nextSavingsBalance),
+      ]).catch(console.warn);
+    }
+
+    if (achievedNow) {
+      showToast(`Target tabungan "${target.title}" resmi Tercapai 100%!`);
+    } else {
+      showToast(`Dana berhasil masuk ke target "${target.title}".`);
+    }
+
+    return { ok: true, completedNow: achievedNow };
+  };
+
+  const handleDeleteTransaction = (id: string, options?: { refundFunds?: boolean }) => {
+    lastMutationTimeRef.current.wallets = Date.now();
+    const shouldRefund = options?.refundFunds !== false;
     const target = transactions.find((t) => t.id === id);
     if (target) {
       let newBal = totalBalance;
       let newSavings = savingsBalance;
+      let updatedTargetToSync: TargetItem | null = null;
 
-      if (target.type === 'income') {
-        newBal = totalBalance - target.amount;
-      } else if (target.type === 'expense') {
-        newBal = totalBalance + target.amount;
-      } else if (target.type === 'savings_deposit') {
-        newSavings = Math.max(0, savingsBalance - target.amount);
-        if (target.affectsCash !== false) {
+      if (shouldRefund) {
+        if (target.type === 'income') {
+          newBal = totalBalance - target.amount;
+        } else if (target.type === 'expense') {
           newBal = totalBalance + target.amount;
-        }
-      } else if (target.type === 'savings_withdrawal' || target.type === 'withdrawal') {
-        newSavings = savingsBalance + target.amount;
-        if (target.affectsCash !== false) {
-          newBal = Math.max(0, totalBalance - target.amount);
+        } else if (target.type === 'savings_deposit') {
+          newSavings = Math.max(0, savingsBalance - target.amount);
+          if (target.affectsCash !== false) {
+            newBal = totalBalance + target.amount;
+          }
+        } else if (target.type === 'savings_withdrawal' || target.type === 'withdrawal') {
+          newSavings = savingsBalance + target.amount;
+          if (target.affectsCash !== false) {
+            newBal = Math.max(0, totalBalance - target.amount);
+          }
+        } else if (target.type === 'target_savings_deposit') {
+          if (target.fundingSource === 'cash') {
+            newBal = totalBalance + target.amount;
+          } else if (target.fundingSource === 'savings') {
+            newSavings = savingsBalance + target.amount;
+          }
+          if (target.targetId) {
+            lastMutationTimeRef.current.targets = Date.now();
+            setTargets((prev) =>
+              prev.map((tg) => {
+                if (tg.id !== target.targetId || !isSavingsTarget(tg)) return tg;
+                const prevSaved = Math.max(0, Number(tg.savedAmount ?? tg.currentCount ?? 0) || 0);
+                const nextSaved = Math.max(0, prevSaved - target.amount);
+                const targetGoalAmount = Math.max(1, Number(tg.targetAmount ?? tg.targetCount ?? 1) || 1);
+                const preservedStatus = tg.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif';
+                const nextStatus = computeSavingsTargetStatus(nextSaved, targetGoalAmount, preservedStatus);
+                const updatedTg: TargetItem = {
+                  ...tg,
+                  savedAmount: nextSaved,
+                  currentCount: nextSaved,
+                  status: nextStatus,
+                  unit: nextStatus,
+                  completed: nextSaved >= targetGoalAmount,
+                  updatedAt: new Date().toISOString(),
+                };
+                updatedTargetToSync = updatedTg;
+                return updatedTg;
+              })
+            );
+          }
         }
       }
 
       const updated = transactions.filter((t) => t.id !== id);
-      setTotalBalance(newBal);
-      setSavingsBalance(newSavings);
+      if (shouldRefund) {
+        setTotalBalance(newBal);
+        setSavingsBalance(newSavings);
+      }
       setTransactions(updated);
 
       if (currentUser?.id) {
-        dbService.syncWallet(currentUser.id, newBal, updated, newSavings)
-          .then(() => showToast('Saldo & Tabungan diperbarui di cloud!'))
+        const tasksSync: Promise<unknown>[] = [
+          dbService.syncWallet(currentUser.id, newBal, updated, newSavings),
+        ];
+        if (updatedTargetToSync) {
+          tasksSync.push(dbService.upsertTarget(currentUser.id, updatedTargetToSync));
+        }
+        Promise.all(tasksSync)
+          .then(() =>
+            showToast(
+              shouldRefund
+                ? 'Transaksi dihapus & dana dikembalikan!'
+                : 'Transaksi dihapus total tanpa mengubah saldo!'
+            )
+          )
           .catch(console.warn);
+      } else {
+        showToast(
+          shouldRefund
+            ? 'Transaksi dihapus & dana dikembalikan.'
+            : 'Transaksi dihapus total tanpa mengubah saldo.'
+        );
       }
     }
   };
@@ -1706,7 +2102,28 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
   const handleSaveNote = (newNote: QuickNote) => {
     lastMutationTimeRef.current.journals = Date.now();
-    setQuickNotes((prev) => [newNote, ...prev]);
+    try {
+      const raw = localStorage.getItem('journalstream_note_extras');
+      const extras: Record<string, Partial<QuickNote>> = raw ? JSON.parse(raw) : {};
+      extras[newNote.id] = {
+        title: newNote.title,
+        richContent: newNote.richContent,
+        fontFamily: newNote.fontFamily,
+        fontSize: newNote.fontSize,
+        date: newNote.date,
+        noteNumber: newNote.noteNumber,
+        audioUrl: newNote.audioUrl,
+        audioDuration: newNote.audioDuration,
+        isVoiceNote: newNote.isVoiceNote,
+      };
+      localStorage.setItem('journalstream_note_extras', JSON.stringify(extras));
+    } catch {
+      // Ignore storage errors
+    }
+    setQuickNotes((prev) => {
+      const exists = prev.some((n) => n.id === newNote.id);
+      return exists ? prev.map((n) => (n.id === newNote.id ? newNote : n)) : [newNote, ...prev];
+    });
     if (currentUser?.id) {
       dbService.upsertJournal(currentUser.id, newNote)
         .then(() => {
@@ -1725,6 +2142,16 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
   const handleDeleteNote = (id: string) => {
     lastMutationTimeRef.current.journals = Date.now();
+    try {
+      const raw = localStorage.getItem('journalstream_note_extras');
+      if (raw) {
+        const extras: Record<string, Partial<QuickNote>> = JSON.parse(raw);
+        delete extras[id];
+        localStorage.setItem('journalstream_note_extras', JSON.stringify(extras));
+      }
+    } catch {
+      // Ignore storage errors
+    }
     setQuickNotes((prev) => prev.filter((n) => n.id !== id));
     if (currentUser?.id) {
       dbService.deleteJournal(currentUser.id, id)
@@ -1794,13 +2221,26 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     // 3. Bersihkan transaksi bulan berjalan yang telah tercatat rapi di laporan PDF
     setTransactions([]);
 
-    // 4. Majukan bulan berjalan ke bulan berikutnya
+    // 4. Catat bulan yang telah ditutup agar pengingat tutup bulan berhenti, lalu majukan ke bulan berikutnya
     const monthNames = [
       'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
       'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
     ];
-    const nextMonthIdx = ((userProfile.monthIndex ?? new Date().getMonth()) + 1) % 12;
-    const nextYear = nextMonthIdx === 0 ? userProfile.year + 1 : userProfile.year;
+    const closedMonthIdx = userProfile.monthIndex ?? new Date().getMonth();
+    const closedYear = userProfile.year || new Date().getFullYear();
+    const updatedClosedKeys = markMonthAsClosed(closedYear, closedMonthIdx);
+    const closedMonthKey = `${closedYear}-${String(closedMonthIdx + 1).padStart(2, '0')}`;
+    const effectiveClosedKeys = Array.from(new Set([...getClosedMonthKeys(), ...updatedClosedKeys, closedMonthKey]));
+
+    const { activeEvents: remainingCalendarEvents, removedEvents: closedCalendarEvents } =
+      splitExpiredAndActiveCalendarEvents(calendarEvents, effectiveClosedKeys);
+    setCalendarEvents(remainingCalendarEvents);
+    try {
+      localStorage.setItem('journalstream_calendar_events', JSON.stringify(remainingCalendarEvents));
+    } catch {}
+
+    const nextMonthIdx = (closedMonthIdx + 1) % 12;
+    const nextYear = nextMonthIdx === 0 ? closedYear + 1 : closedYear;
     const nextMonthName = monthNames[nextMonthIdx];
 
     const updatedProfile: UserProfile = {
@@ -1812,14 +2252,17 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     };
     setUserProfile(updatedProfile);
 
-    // 5. Sinkronisasi data bulan baru ke Supabase jika login
+    // 5. Sinkronisasi data bulan baru ke Supabase jika login (termasuk hapus jadwal kalender bulan yang ditutup/selesai)
     if (currentUser?.id) {
+      const closedIds = closedCalendarEvents.map((ev) => ev.id);
+      closedIds.forEach((id) => deletedCalendarIdsRef.current.add(id));
       try {
         await Promise.all([
           dbService.syncAllAgendas(currentUser.id, resetTasks),
           dbService.syncAllHabits(currentUser.id, resetHabits),
           dbService.syncWallet(currentUser.id, totalBalance, []),
           dbService.syncProfile(currentUser.id, updatedProfile),
+          ...(closedIds.length > 0 ? [dbService.deleteCalendarEvents(currentUser.id, closedIds)] : []),
         ]);
       } catch (err) {
         console.warn('Sync setelah penutupan bulan:', err);
@@ -1959,7 +2402,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       />
 
       {/* Main Container Area - Responsive Margin for Sidebar */}
-      <div className="flex-1 flex flex-col min-h-screen relative z-10 transition-all duration-300 w-full min-w-0 max-w-full overflow-x-hidden md:ml-[250px]">
+      <div className="flex-1 flex flex-col min-h-screen relative z-10 w-full min-w-0 max-w-full overflow-x-hidden md:ml-[250px]">
         {/* Mobile Navigation Header & Bottom Nav */}
         <MobileNav
           activeTab={activeTab}
@@ -1979,18 +2422,24 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           onLogout={onLogout}
           onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
           announcements={announcements}
+          notificationCount={unseenReminderCount}
           theme={theme}
         />
 
 
-        {/* Top Header Khusus Desktop: Sejajar & Menyambung dengan Header Sidebar (h-[70px] dengan border-b) */}
-        <header className={`hidden md:flex h-[70px] px-6 lg:px-8 items-center justify-between gap-4 shrink-0 border-b sticky top-0 z-30 transition-colors ${
+        {/* Top Header Khusus Desktop: Sejajar & Menyambung dengan Header Sidebar (h-[70px] dengan lengkungan lembut & overlay) */}
+        <header className={`hidden md:flex relative h-[70px] px-6 lg:px-8 items-center justify-between gap-4 shrink-0 border-b rounded-br-[22px] sticky top-0 z-30 transition-colors ${
           theme === 'light' 
-            ? 'bg-gradient-to-t from-teal-100/90 via-[#EBF7F2] to-white border-teal-500/25 text-slate-900 shadow-xs' 
-            : 'bg-gradient-to-t from-emerald-950/40 via-[#0A121E] to-[#090D16] border-emerald-900/40 text-white shadow-md'
+            ? 'bg-gradient-to-r from-[#02261C] via-[#04382A] to-[#064E3B] border-emerald-400/25 text-white shadow-[0_8px_24px_-10px_rgba(3,45,34,0.38)]' 
+            : 'bg-gradient-to-r from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 text-white shadow-[0_8px_24px_-10px_rgba(0,0,0,0.65)]'
         }`}>
+          {/* Wadah Overlay Terpisah agar Dropdown Search Tidak Terpotong */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-br-[22px] z-0">
+            <HeaderCurveOverlay isLight={theme === 'light'} idPrefix="desk-top" subtle />
+          </div>
+
           {/* 1. Kolom Pencarian Berukuran Panjang Sebagai Elemen Utama */}
-          <div className="flex-1 min-w-0 max-w-3xl">
+          <div className="relative z-10 flex-1 min-w-0 max-w-3xl">
             <GlobalSearchBar
               tasks={tasks}
               habits={habits}
@@ -2005,22 +2454,22 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           </div>
 
           {/* Sisi Kanan: Ikon Pemberitahuan & Foto Profil Pengguna */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="relative z-10 flex items-center gap-3 shrink-0">
             {/* 2. Ikon Pemberitahuan di Sebelah Kanan Kolom Pencarian */}
             <button
               type="button"
               onClick={() => handleTabChange('notifications')}
               title={unreadAnnouncementsCount > 0 ? `${unreadAnnouncementsCount} Pemberitahuan Baru` : "Pemberitahuan & Update"}
               aria-label={unreadAnnouncementsCount > 0 ? `${unreadAnnouncementsCount} Pemberitahuan Baru` : "Pemberitahuan & Update"}
-              className={`relative p-2.5 rounded-xl border transition-all cursor-pointer ${
+              className={`relative p-2.5 rounded-xl border transition-colors duration-200 cursor-pointer ${
                 theme === 'light'
-                  ? 'bg-white/90 border-teal-200/90 text-teal-700 hover:bg-teal-50 hover:border-teal-400 shadow-xs'
-                  : 'bg-[#0B101D] border-slate-700/80 text-cyan-300 hover:bg-[#111726] hover:border-cyan-400/50 shadow-md'
+                  ? 'bg-white/12 border-emerald-300/35 text-emerald-100 hover:bg-white/20 hover:border-emerald-200/60 shadow-xs'
+                  : 'bg-white/[0.07] border-teal-400/25 text-teal-200 hover:bg-white/[0.14] hover:border-teal-300/50 shadow-md'
               }`}
             >
               <Bell className="w-4.5 h-4.5 stroke-[2.2]" />
               {unreadAnnouncementsCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 animate-pulse ring-2 ring-white dark:ring-[#0B101D]" />
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 animate-pulse ring-2 ring-[#032D22] dark:ring-[#0F1B2E]" />
               )}
             </button>
 
@@ -2030,106 +2479,302 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
               displayName={headerDisplayName}
               theme={theme}
               onClick={() => handleTabChange('profile')}
-              variant="desktop"
+              variant="mobile"
+              className={
+                theme === 'light'
+                  ? 'ring-1 ring-emerald-300/40 shadow-[0_0_16px_rgba(16,185,129,0.35)]'
+                  : 'ring-1 ring-teal-400/30 shadow-[0_0_16px_rgba(45,212,191,0.25)]'
+              }
             />
           </div>
         </header>
 
         {/* Main Content Viewport */}
-        <main className={`flex-grow ${activeTab === 'dashboard' || activeTab === 'profile' || activeTab === 'settings' ? 'p-0' : 'p-4 sm:p-6 md:p-8 space-y-6 pb-20 md:pb-16'} max-w-[1400px] mx-auto w-full`}>
-          <AnimatePresence mode="wait" initial={false}>
-            {isInitialEntryLoading || isLoadingFromSupabase || isTabTransitioning ? (
-              <motion.div
-                key={`skeleton-${activeTab}`}
-                initial={{ opacity: 0.7 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.14, ease: 'easeOut' }}
-                className="w-full"
-              >
-                <PageTransitionSkeleton tab={activeTab} theme={theme} />
-              </motion.div>
-            ) : (
-              <motion.div
-                key={`content-${activeTab}`}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                className="w-full"
-              >
-          {activeTab === 'dashboard' && (
-              <div>
-                {/* TAMPILAN KHUSUS HP / MOBILE (TIDAK DIUBAH - TETAP PERSIS ASLINYA) */}
-                <div className="md:hidden">
-                  <MobileDashboardHero
-                    userProfile={userProfile}
-                    totalBalance={totalBalance}
-                    savingsBalance={savingsBalance}
-                    incomeToday={incomeToday}
-                    expenseToday={expenseToday}
-                    currencySymbol={userProfile.currencySymbol}
-                    transactions={transactions}
+        <LayoutGroup id="ascend-page-layout">
+          <main
+            className={`relative flex-grow w-full ${
+              activeTab === 'dashboard'
+                ? 'p-0'
+                : activeTab === 'profile' || activeTab === 'settings'
+                ? 'p-0 max-w-[1400px] mx-auto'
+                : 'p-4 sm:p-6 md:p-8 space-y-6 pb-24 md:pb-16 max-w-[1400px] mx-auto'
+            }`}
+          >
+            {activeTab === 'agenda' ? (
+              isInitialEntryLoading || isLoadingFromSupabase ? (
+                <div className="w-full">
+                  <PageTransitionSkeleton tab="agenda" theme={theme} />
+                </div>
+              ) : (
+                <div className="w-full">
+                  <AgendaView
                     tasks={tasks}
-                    habits={habits}
-                    targets={targets}
-                    notes={quickNotes}
-                    calendarEvents={calendarEvents}
-                    levelProgress={levelProgress}
-                    announcements={announcements}
-                    onOpenNewEntry={(type) => {
-                      if (type) setNewEntryInitialType(type);
-                      setIsNewEntryOpen(true);
-                    }}
-                    onAddTransaction={handleAddTransaction}
-                    onNavigateToTab={handleTabChange}
                     onUpdateTasks={handleUpdateTasks}
-                    onUpdateHabits={handleUpdateHabits}
-                    onToggleTarget={handleToggleTarget}
-                    onSaveNote={handleSaveNote}
-                    onDeleteNote={handleDeleteNote}
-                    onOpenRoadmap={() => setIsRoadmapModalOpen(true)}
-                    onExportPDF={handleExportPDF}
-                    onExportData={handleExportData}
-                    onOpenProfile={() => handleTabChange('profile')}
-                    onOpenSettings={() => handleTabChange('settings')}
-                    onOpenHelp={() => setIsHelpOpen(true)}
-                    onOpenFeedback={() => setIsFeedbackModalOpen(true)}
-                    onOpenSync={() => setIsSyncModalOpen(true)}
-                    onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
-                    isAdmin={isAdmin}
-                    theme={theme}
-                    onToggleTheme={toggleTheme}
-                    onLogout={onLogout}
-                  />
-                </div>
-
-                {/* TAMPILAN KHUSUS LEPTOP (SESUAI GAMBAR REFERENSI PENGGUNA) */}
-                <div className="hidden md:block">
-                  <AscendDesktopDashboard
+                    onAddTask={handleAddTask}
                     userProfile={userProfile}
-                    userEmail={currentUser?.email}
-                    totalBalance={totalBalance}
-                    savingsBalance={savingsBalance}
-                    incomeToday={incomeToday}
-                    expenseToday={expenseToday}
-                    tasks={tasks}
-                    transactions={transactions}
-                    habits={habits}
-                    targets={targets}
-                    notes={quickNotes}
-                    announcements={announcements}
-                    activeTab={activeTab}
-                    onNavigateToTab={handleTabChange}
-                    onOpenNewEntry={(type) => {
-                      if (type) setNewEntryInitialType(type);
+                    onOpenNewEntry={() => {
+                      setNewEntryInitialType('task');
                       setIsNewEntryOpen(true);
                     }}
+                    onOpenCloseMonthModal={() => setIsCloseMonthModalOpen(true)}
+                    onShowToast={showToast}
                     theme={theme}
                   />
                 </div>
-              </div>
-          )}
+              )
+            ) : activeTab === 'dashboard' ? (
+              isInitialEntryLoading || isLoadingFromSupabase ? (
+                <div className="w-full">
+                  <PageTransitionSkeleton tab="dashboard" theme={theme} />
+                </div>
+              ) : (
+                <div className="w-full">
+                  {!isDesktopViewport ? (
+                    <div className="md:hidden">
+                      <MobileDashboardHero
+                        userProfile={userProfile}
+                        totalBalance={totalBalance}
+                        savingsBalance={savingsBalance}
+                        incomeToday={incomeToday}
+                        expenseToday={expenseToday}
+                        currencySymbol={userProfile.currencySymbol}
+                        transactions={transactions}
+                        tasks={tasks}
+                        habits={habits}
+                        targets={targets}
+                        notes={quickNotes}
+                        calendarEvents={calendarEvents}
+                        levelProgress={levelProgress}
+                        announcements={announcements}
+                        onOpenNewEntry={(type) => {
+                          if (type) setNewEntryInitialType(type);
+                          setIsNewEntryOpen(true);
+                        }}
+                        onAddTransaction={handleAddTransaction}
+                        onNavigateToTab={handleTabChange}
+                        onUpdateTasks={handleUpdateTasks}
+                        onUpdateHabits={handleUpdateHabits}
+                        onSaveNote={handleSaveNote}
+                        onDeleteNote={handleDeleteNote}
+                        onOpenRoadmap={() => setIsRoadmapModalOpen(true)}
+                        onExportPDF={handleExportPDF}
+                        onExportData={handleExportData}
+                        onOpenProfile={() => handleTabChange('profile')}
+                        onOpenSettings={() => handleTabChange('settings')}
+                        onOpenHelp={() => setIsHelpOpen(true)}
+                        onOpenFeedback={() => setIsFeedbackModalOpen(true)}
+                        onOpenSync={() => setIsSyncModalOpen(true)}
+                        onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
+                        isAdmin={isAdmin}
+                        theme={theme}
+                        onToggleTheme={toggleTheme}
+                        onLogout={onLogout}
+                        suppressTargetSharedLayout={returningFromTargets}
+                        staggerEntrance={returningToDashboard}
+                      />
+                    </div>
+                  ) : (
+                    <div className="hidden md:block">
+                      <AscendDesktopDashboard
+                        userProfile={userProfile}
+                        userEmail={currentUser?.email}
+                        totalBalance={totalBalance}
+                        savingsBalance={savingsBalance}
+                        incomeToday={incomeToday}
+                        expenseToday={expenseToday}
+                        tasks={tasks}
+                        transactions={transactions}
+                        habits={habits}
+                        targets={targets}
+                        notes={quickNotes}
+                        announcements={announcements}
+                        activeTab={activeTab}
+                        onNavigateToTab={handleTabChange}
+                        onOpenNewEntry={(type) => {
+                          if (type) setNewEntryInitialType(type);
+                          setIsNewEntryOpen(true);
+                        }}
+                        theme={theme}
+                        suppressTargetSharedLayout={returningFromTargets}
+                        staggerEntrance={returningToDashboard}
+                      />
+                    </div>
+                  )}
+                </div>
+              )
+            ) : activeTab === 'notifications' ? (
+              isInitialEntryLoading || isLoadingFromSupabase ? (
+                <div className="w-full">
+                  <PageTransitionSkeleton tab="notifications" theme={theme} />
+                </div>
+              ) : (
+                <div className="w-full">
+                  <Suspense fallback={<PageTransitionSkeleton tab="notifications" theme={theme} />}>
+                    <NotificationsView
+                      announcements={announcements}
+                      tasks={tasks}
+                      habits={habits}
+                      targets={targets}
+                      calendarEvents={calendarEvents}
+                      userProfile={userProfile}
+                      currentUser={currentUser}
+                      isLoadingAnnouncements={isLoadingAnnouncements}
+                      announcementsError={announcementsError}
+                      onRefreshAnnouncements={() => loadAnnouncements(false)}
+                      onNavigateToDashboard={() => handleTabChange('dashboard')}
+                      onNavigateToTab={handleTabChange}
+                      onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
+                      onSimulateReminder={handleSimulateReminder}
+                      onShowToast={showToast}
+                      theme={theme}
+                    />
+                  </Suspense>
+                </div>
+              )
+            ) : activeTab === 'settings' ? (
+              isInitialEntryLoading || isLoadingFromSupabase ? (
+                <div className="w-full">
+                  <PageTransitionSkeleton tab="settings" theme={theme} />
+                </div>
+              ) : (
+                <div className="w-full">
+                  <Suspense fallback={<PageTransitionSkeleton tab="settings" theme={theme} />}>
+                    <SettingsView
+                      userProfile={userProfile}
+                      onUpdateProfile={(updatedProfile) => {
+                        setUserProfile(updatedProfile);
+                        if (currentUser?.id) {
+                          dbService.syncProfile(currentUser.id, updatedProfile).catch(console.warn);
+                        }
+                      }}
+                      onOpenResetModal={() => setIsResetModalOpen(true)}
+                      onExportData={handleExportData}
+                      onExportPDF={handleExportPDF}
+                      onImportData={handleImportData}
+                      onOpenSync={() => setIsSyncModalOpen(true)}
+                      onSimulateReminder={handleSimulateReminder}
+                      currentUser={currentUser}
+                      onOpenSupabaseModal={() => handleOpenSupabaseModal('account')}
+                      isSupabaseConfigured={isSupabaseConfigured()}
+                      onLogout={onLogout}
+                      onOpenProfile={() => handleTabChange('profile')}
+                      onOpenHelp={() => setIsHelpOpen(true)}
+                      onOpenFeedback={() => setIsFeedbackModalOpen(true)}
+                      onNavigateToDashboard={() => handleTabChange('dashboard')}
+                      onShowToast={showToast}
+                      theme={theme}
+                      onToggleTheme={toggleTheme}
+                    />
+                  </Suspense>
+                </div>
+              )
+            ) : activeTab === 'profile' ? (
+              isInitialEntryLoading || isLoadingFromSupabase ? (
+                <div className="w-full">
+                  <PageTransitionSkeleton tab="profile" theme={theme} />
+                </div>
+              ) : (
+                <div className="w-full">
+                  <Suspense fallback={<PageTransitionSkeleton tab="profile" theme={theme} />}>
+                    <ProfileView
+                      userProfile={userProfile}
+                      onUpdateProfile={(updatedProfile) => {
+                        void handlePersistProfileAndFeedback(updatedProfile);
+                      }}
+                      currentUser={currentUser}
+                      totalBalance={totalBalance}
+                      onOpenSupabaseModal={() => handleOpenSupabaseModal('config')}
+                      onOpenFeedbackModal={() => setIsFeedbackModalOpen(true)}
+                      onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
+                      onNavigateToTab={(tab) => handleTabChange(tab)}
+                      onOpenSync={() => setIsSyncModalOpen(true)}
+                      onOpenHelp={() => setIsHelpOpen(true)}
+                      onOpenSettings={() => handleTabChange('settings')}
+                      onShowToast={showToast}
+                      onNavigateToDashboard={() => handleTabChange('dashboard')}
+                      onLogout={onLogout}
+                      theme={theme}
+                    />
+                  </Suspense>
+                </div>
+              )
+            ) : activeTab === 'finance' ? (
+              isInitialEntryLoading || isLoadingFromSupabase ? (
+                <div className="w-full">
+                  <PageTransitionSkeleton tab="finance" theme={theme} />
+                </div>
+              ) : (
+                <div className="w-full">
+                  <Suspense fallback={<PageTransitionSkeleton tab="finance" theme={theme} />}>
+                    <FinanceView
+                      transactions={transactions}
+                      totalBalance={totalBalance}
+                      savingsBalance={savingsBalance}
+                      incomeToday={incomeToday}
+                      expenseToday={expenseToday}
+                      withdrawalToday={withdrawalToday}
+                      userProfile={userProfile}
+                      targets={targets}
+                      onAddTransaction={handleAddTransaction}
+                      onDeleteTransaction={handleDeleteTransaction}
+                      onFundSavingsTarget={handleFundSavingsTarget}
+                      onOpenNewEntry={() => {
+                        setNewEntryInitialType('transaction');
+                        setIsNewEntryOpen(true);
+                      }}
+                      onUpdateSavingsBalance={handleUpdateSavingsBalance}
+                      onUpdateTotalBalance={handleUpdateBalance}
+                      onNavigateToDashboard={() => handleTabChange('dashboard')}
+                      onNavigateToTargets={() => handleTabChange('targets')}
+                      theme={theme}
+                    />
+                  </Suspense>
+                </div>
+              )
+            ) : (
+            <AnimatePresence mode="popLayout" initial={false}>
+              {isInitialEntryLoading || isLoadingFromSupabase ? (
+                <motion.div
+                  key={`skeleton-${activeTab}`}
+                  initial={prefersReducedMotion ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0, transition: { duration: 0 } }
+                      : { opacity: 0, transition: { duration: 0.12, ease: 'easeOut' } }
+                  }
+                  transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.14, ease: 'easeOut' }}
+                  className="w-full"
+                >
+                  <PageTransitionSkeleton tab={activeTab} theme={theme} />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key={`content-${activeTab}`}
+                  initial={
+                    prefersReducedMotion
+                      ? false
+                      : { opacity: 0, y: 12 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0, transition: { duration: 0 } }
+                      : {
+                          opacity: 0,
+                          transition: { duration: 0.12, ease: 'easeOut' },
+                        }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : {
+                          duration: 0.2,
+                          ease: [0.22, 1, 0.36, 1],
+                        }
+                  }
+                  className={`w-full ${isPageRiseStaggering ? 'page-rise-shell' : ''}`}
+                >
 
           {activeTab === 'progress' && (
             <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
@@ -2147,10 +2792,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                 transactions={transactions}
                 onUpdateHabits={handleUpdateHabits}
                 onUpdateStreak={handleUpdateStreak}
-                onToggleTarget={handleToggleTarget}
-                onUpdateTargetCount={handleUpdateTargetCount}
-                onAddTarget={handleAddTarget}
-                onDeleteTarget={handleDeleteTarget}
                 onOpenRoadmap={() => setIsRoadmapModalOpen(true)}
                 onOpenNewEntry={() => {
                   setNewEntryInitialType('task');
@@ -2158,24 +2799,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                 }}
                 onExportPDF={handleExportPDF}
                 onNavigateToTargets={() => handleTabChange('targets')}
-                theme={theme}
-              />
-            </Suspense>
-          )}
-
-          {activeTab === 'agenda' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
-              <AgendaView
-                tasks={tasks}
-                onUpdateTasks={handleUpdateTasks}
-                onAddTask={handleAddTask}
-                userProfile={userProfile}
-                onOpenNewEntry={() => {
-                  setNewEntryInitialType('task');
-                  setIsNewEntryOpen(true);
-                }}
-                onOpenCloseMonthModal={() => setIsCloseMonthModalOpen(true)}
-                onShowToast={showToast}
                 theme={theme}
               />
             </Suspense>
@@ -2216,39 +2839,16 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'finance' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
-              <FinanceView
-                transactions={transactions}
-                totalBalance={totalBalance}
-                savingsBalance={savingsBalance}
-                incomeToday={incomeToday}
-                expenseToday={expenseToday}
-                withdrawalToday={withdrawalToday}
-                userProfile={userProfile}
-                onAddTransaction={handleAddTransaction}
-                onDeleteTransaction={handleDeleteTransaction}
-                onOpenNewEntry={() => {
-                  setNewEntryInitialType('transaction');
-                  setIsNewEntryOpen(true);
-                }}
-                onUpdateSavingsBalance={handleUpdateSavingsBalance}
-                onUpdateTotalBalance={handleUpdateBalance}
-                onNavigateToDashboard={() => handleTabChange('dashboard')}
-                theme={theme}
-              />
-            </Suspense>
-          )}
-
           {activeTab === 'targets' && (
             <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
               <TargetsView
                 targets={targets}
-                onToggleTarget={handleToggleTarget}
                 onAddTarget={handleAddTarget}
+                onUpdateTarget={handleUpdateTarget}
+                onUpdateTargetStatus={handleUpdateTargetStatus}
                 onDeleteTarget={handleDeleteTarget}
-                onToggleSubTask={handleToggleTargetSubTask}
-                onDeleteSubTask={handleDeleteTargetSubTask}
+                currencySymbol={userProfile.currencySymbol}
+                onNavigateToFinance={() => handleTabChange('finance')}
                 theme={theme}
               />
             </Suspense>
@@ -2286,30 +2886,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'profile' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
-              <ProfileView
-                userProfile={userProfile}
-                onUpdateProfile={(updatedProfile) => {
-                  void handlePersistProfileAndFeedback(updatedProfile);
-                }}
-                currentUser={currentUser}
-                totalBalance={totalBalance}
-                onOpenSupabaseModal={() => handleOpenSupabaseModal('config')}
-                onOpenFeedbackModal={() => setIsFeedbackModalOpen(true)}
-                onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
-                onNavigateToTab={(tab) => handleTabChange(tab)}
-                onOpenSync={() => setIsSyncModalOpen(true)}
-                onOpenHelp={() => setIsHelpOpen(true)}
-                onOpenSettings={() => handleTabChange('settings')}
-                onShowToast={showToast}
-                onNavigateToDashboard={() => handleTabChange('dashboard')}
-                onLogout={onLogout}
-                theme={theme}
-              />
-            </Suspense>
-          )}
-
           {activeTab === 'admin-feedback' && (
             <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
               <AdminFeedbackView
@@ -2337,74 +2913,98 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'notifications' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
-              <NotificationsView
-                announcements={announcements}
-                tasks={tasks}
-                habits={habits}
-                targets={targets}
-                userProfile={userProfile}
-                currentUser={currentUser}
-                isLoadingAnnouncements={isLoadingAnnouncements}
-                announcementsError={announcementsError}
-                onRefreshAnnouncements={() => loadAnnouncements(false)}
-                onNavigateToDashboard={() => handleTabChange('dashboard')}
-                onNavigateToTab={handleTabChange}
-                onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
-                onSimulateReminder={handleSimulateReminder}
-                onShowToast={showToast}
-                theme={theme}
-              />
-            </Suspense>
-          )}
-
-          {activeTab === 'settings' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
-              <SettingsView
-                userProfile={userProfile}
-                onUpdateProfile={(updatedProfile) => {
-                  setUserProfile(updatedProfile);
-                  if (currentUser?.id) {
-                    dbService.syncProfile(currentUser.id, updatedProfile).catch(console.warn);
-                  }
-                }}
-                onOpenResetModal={() => setIsResetModalOpen(true)}
-                onExportData={handleExportData}
-                onExportPDF={handleExportPDF}
-                onImportData={handleImportData}
-                onOpenSync={() => setIsSyncModalOpen(true)}
-                onSimulateReminder={handleSimulateReminder}
-                currentUser={currentUser}
-                onOpenSupabaseModal={() => handleOpenSupabaseModal('account')}
-                isSupabaseConfigured={isSupabaseConfigured()}
-                onLogout={onLogout}
-                onOpenProfile={() => handleTabChange('profile')}
-                onOpenHelp={() => setIsHelpOpen(true)}
-                onOpenFeedback={() => setIsFeedbackModalOpen(true)}
-                onNavigateToDashboard={() => handleTabChange('dashboard')}
-                onShowToast={showToast}
-                theme={theme}
-                onToggleTheme={toggleTheme}
-              />
-            </Suspense>
-          )}
               </motion.div>
             )}
-          </AnimatePresence>
-        </main>
+            </AnimatePresence>
+            )}
+          </main>
+        </LayoutGroup>
       </div>
 
-      {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-[100] max-w-[calc(100vw-2rem)] sm:max-w-md animate-in fade-in slide-in-from-bottom-5 duration-200">
-          <div className="bg-slate-900/95 border border-emerald-500/40 text-white px-4 py-3 rounded-2xl shadow-2xl backdrop-blur-xl flex items-center gap-3">
-            <div className="w-7 h-7 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30 shrink-0">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-            <span className="text-xs font-semibold text-slate-100 leading-snug break-words">{toastMessage}</span>
+      <AnimatePresence>
+        {toastState && (
+          <div className="fixed bottom-24 md:bottom-8 inset-x-4 flex justify-center pointer-events-none z-[110]">
+            <motion.div
+              key={toastState.key}
+              role="status"
+              aria-live="polite"
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 24, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                prefersReducedMotion
+                  ? undefined
+                  : { opacity: 0, y: 14, scale: 0.96, transition: { duration: 0.2, ease: 'easeIn' } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+              }
+              className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl border shadow-xl max-w-[calc(100vw-2rem)] sm:max-w-md will-change-[transform,opacity] ${
+                toastState.variant === 'error'
+                  ? theme === 'light'
+                    ? 'bg-white border-rose-200 text-slate-900 shadow-[0_14px_34px_-8px_rgba(190,18,60,0.2)]'
+                    : 'bg-[#101B33] border-rose-400/40 text-white shadow-[0_16px_40px_-8px_rgba(0,0,0,0.72)]'
+                  : theme === 'light'
+                  ? 'bg-white border-emerald-200 text-slate-900 shadow-[0_14px_34px_-8px_rgba(3,45,34,0.22)]'
+                  : 'bg-[#101B33] border-emerald-400/35 text-white shadow-[0_16px_40px_-8px_rgba(0,0,0,0.72)]'
+              }`}
+            >
+              {toastState.variant === 'error' ? (
+                <span
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                    theme === 'light'
+                      ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
+                      : 'bg-rose-500 text-white shadow-sm shadow-rose-500/25'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4" />
+                </span>
+              ) : (
+                <motion.span
+                  initial={prefersReducedMotion ? false : { scale: 0.55, opacity: 0 }}
+                  animate={{ scale: [0.55, 1.15, 1], opacity: 1 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.34, ease: [0.22, 1, 0.36, 1] }
+                  }
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 will-change-transform ${
+                    theme === 'light'
+                      ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
+                      : 'bg-emerald-400 text-slate-950 shadow-sm shadow-emerald-400/25'
+                  }`}
+                >
+                  <svg
+                    className="w-4 h-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <motion.path
+                      d="M5 12.5l4.5 4.5L19 7.5"
+                      initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { duration: 0.32, delay: 0.1, ease: [0.22, 1, 0.36, 1] }
+                      }
+                    />
+                  </svg>
+                </motion.span>
+              )}
+              <span className="text-xs sm:text-sm font-bold tracking-tight leading-snug break-words">
+                {toastState.message}
+              </span>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
 
       <Suspense fallback={null}>
         {isInstallModalOpen && (
@@ -2414,19 +3014,17 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           />
         )}
 
-        {isNewEntryOpen && (
-          <NewEntryModal
-            isOpen={isNewEntryOpen}
-            onClose={() => setIsNewEntryOpen(false)}
-            onAddTask={handleAddTask}
-            onAddHabit={handleAddHabit}
-            onAddTransaction={handleAddTransaction}
-            onAddNote={handleSaveNote}
-            currencySymbol={userProfile.currencySymbol}
-            initialType={newEntryInitialType}
-            theme={theme}
-          />
-        )}
+        <NewEntryModal
+          isOpen={isNewEntryOpen}
+          onClose={() => setIsNewEntryOpen(false)}
+          onAddTask={handleAddTask}
+          onAddHabit={handleAddHabit}
+          onAddTransaction={handleAddTransaction}
+          onAddNote={handleSaveNote}
+          currencySymbol={userProfile.currencySymbol}
+          initialType={newEntryInitialType}
+          theme={theme}
+        />
 
         {isSettingsOpen && (
           <SettingsModal
@@ -2587,24 +3185,22 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           />
         )}
 
-        {isCloseMonthModalOpen && (
-          <CloseMonthModal
-            isOpen={isCloseMonthModalOpen}
-            onClose={() => setIsCloseMonthModalOpen(false)}
-            userId={currentUser?.id}
-            userProfile={userProfile}
-            tasks={tasks}
-            habits={habits}
-            transactions={transactions}
-            notes={quickNotes}
-            totalBalance={totalBalance}
-            onResetMonthData={handleCloseMonthAndReset}
-            onArchiveCompleted={(report) => {
-              showToast(`Laporan ${report.monthName} berhasil diarsipkan ke penyimpanan cloud!`);
-            }}
-            theme={theme}
-          />
-        )}
+        <CloseMonthModal
+          isOpen={isCloseMonthModalOpen}
+          onClose={() => setIsCloseMonthModalOpen(false)}
+          userId={currentUser?.id}
+          userProfile={userProfile}
+          tasks={tasks}
+          habits={habits}
+          transactions={transactions}
+          notes={quickNotes}
+          totalBalance={totalBalance}
+          onResetMonthData={handleCloseMonthAndReset}
+          onArchiveCompleted={(report) => {
+            showToast(`Laporan ${report.monthName} berhasil diarsipkan ke penyimpanan cloud!`);
+          }}
+          theme={theme}
+        />
       </Suspense>
 
       <LevelRoadmapModal
@@ -2632,7 +3228,6 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           activeTab === 'dashboard' &&
           !isInitialEntryLoading &&
           !isLoadingFromSupabase &&
-          !isTabTransitioning &&
           !isNewEntryOpen &&
           !isSettingsOpen &&
           !isProfileModalOpen &&

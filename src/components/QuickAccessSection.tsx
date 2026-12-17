@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { 
   Mic, 
   CheckSquare, 
@@ -16,6 +17,7 @@ import { triggerConfetti } from '../utils/confetti';
 import { VoiceNoteRecorderModal } from './VoiceNoteRecorderModal';
 import { ReceiptScannerModal } from './ReceiptScannerModal';
 import { primeMicrophoneStream } from '../utils/voiceRecorder';
+import { useIsDesktopViewport } from '../hooks/useIsDesktopViewport';
 
 interface QuickAccessSectionProps {
   onNavigateToTab: (tab: NavTab) => void;
@@ -45,6 +47,12 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
   currencySymbol = 'Rp',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const isDesktopViewport = useIsDesktopViewport();
+  const enableSharedLayout = !prefersReducedMotion && !isDesktopViewport;
+  const sharedSpring = prefersReducedMotion
+    ? { duration: 0 }
+    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.82 };
   const realToday = getRealToday();
   const effectiveDay = currentDay || realToday.day;
 
@@ -206,40 +214,32 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
         aria-label="Akses Cepat"
         className={`relative select-none transition-colors duration-200 ${className}`}
       >
-        {/* Header Akses Cepat */}
-        <div className="flex items-center justify-between mb-3 px-0.5">
-          <div className="flex items-center gap-2">
-            <h2 
-              className={`text-xs sm:text-sm font-bold tracking-tight uppercase ${
-                isLight ? 'text-slate-800' : 'text-slate-200'
-              }`}
-              style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
-            >
-              Akses Cepat
-            </h2>
-          </div>
-
-          {quickToast && (
+        {quickToast && (
+          <div className="flex items-center justify-end mb-2.5 px-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-500 animate-in fade-in slide-in-from-top-1">
               <Sparkles className="w-3.5 h-3.5" />
               <span>{quickToast}</span>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Grid 3 Kartu Akses Cepat */}
         <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
           
           {/* KARTU 1: CATAT DENGAN REKAMAN SUARA */}
-          <button
+          <motion.button
             type="button"
+            layoutId={enableSharedLayout ? 'qa-voice-surface' : undefined}
+            transition={sharedSpring}
+            whileHover={prefersReducedMotion ? undefined : { y: -2 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
             onClick={() => {
               primeMicrophoneStream();
               setIsVoiceModalOpen(true);
             }}
-            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-all duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] ${
+            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-colors duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md ${
               isLight
-                ? 'bg-gradient-to-b from-white via-rose-50/20 to-rose-50/40 hover:from-white hover:to-rose-100/40 border-rose-200/80 hover:border-rose-300 text-slate-900'
+                ? 'bg-gradient-to-b from-[#FFFBFB] via-[#FFF6F8] to-[#FFEFF3] hover:from-white hover:to-[#FFE7ED] border-rose-200/80 hover:border-rose-300 text-slate-900'
                 : 'bg-gradient-to-b from-[#131d2e] to-[#0d1522] hover:from-[#17243a] hover:to-[#101b2c] border-[#223147] hover:border-rose-500/40 text-slate-100 shadow-black/20'
             }`}
             title="Catat dengan Rekaman Suara"
@@ -251,22 +251,48 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
                 : 'bg-gradient-to-r from-transparent via-rose-500/80 to-transparent opacity-40 group-hover:opacity-100'
             }`} />
 
-            {/* Ambient Background Corner Glow on Hover */}
-            <div className={`pointer-events-none absolute -right-6 -bottom-6 w-20 h-20 rounded-full blur-xl transition-opacity duration-300 ${
-              isLight
-                ? 'bg-rose-400/10 group-hover:bg-rose-400/20'
-                : 'bg-rose-500/10 group-hover:bg-rose-500/20'
-            }`} />
+            {/* Layered Wave Ribbon Overlay Bawah */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 160 64"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-300 group-hover:scale-[1.03] origin-bottom"
+            >
+              <defs>
+                <linearGradient id="qa-wave-rose-a" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor={isLight ? '#fb7185' : '#f43f5e'} stopOpacity={isLight ? 0.04 : 0.03} />
+                  <stop offset="55%" stopColor={isLight ? '#f43f5e' : '#e11d48'} stopOpacity={isLight ? 0.18 : 0.14} />
+                  <stop offset="100%" stopColor={isLight ? '#e11d48' : '#fb7185'} stopOpacity={isLight ? 0.34 : 0.28} />
+                </linearGradient>
+                <linearGradient id="qa-wave-rose-b" x1="0%" y1="100%" x2="100%" y2="20%">
+                  <stop offset="0%" stopColor={isLight ? '#fda4af' : '#fb7185'} stopOpacity={isLight ? 0.16 : 0.12} />
+                  <stop offset="60%" stopColor={isLight ? '#fb7185' : '#f43f5e'} stopOpacity={isLight ? 0.24 : 0.18} />
+                  <stop offset="100%" stopColor={isLight ? '#be123c' : '#fda4af'} stopOpacity={isLight ? 0.22 : 0.16} />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0,48 C48,36 96,52 160,12 L160,64 L0,64 Z"
+                fill="url(#qa-wave-rose-a)"
+              />
+              <path
+                d="M0,54 C46,60 88,24 160,36 L160,64 L0,64 Z"
+                fill="url(#qa-wave-rose-b)"
+              />
+            </svg>
 
             {/* Baris Atas: Ikon + Badge Status */}
             <div className="flex items-center justify-between w-full relative z-10 mb-2">
-              <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-all duration-300 shadow-xs ${
-                isLight 
-                  ? 'bg-rose-500 text-white shadow-rose-500/20 group-hover:scale-105 group-hover:bg-rose-600' 
-                  : 'bg-rose-500/15 text-rose-400 border border-rose-500/30 group-hover:bg-rose-500/25 group-hover:text-rose-300 group-hover:border-rose-400/60 group-hover:scale-105'
-              }`}>
+              <motion.div
+                layoutId={enableSharedLayout ? 'qa-voice-icon' : undefined}
+                transition={sharedSpring}
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-colors duration-300 shadow-xs ${
+                  isLight 
+                    ? 'bg-rose-500 text-white shadow-rose-500/20 group-hover:bg-rose-600' 
+                    : 'bg-rose-500/15 text-rose-400 border border-rose-500/30 group-hover:bg-rose-500/25 group-hover:text-rose-300 group-hover:border-rose-400/60'
+                }`}
+              >
                 <Mic className="w-4.5 h-4.5 sm:w-5 sm:h-5 stroke-[2.2]" />
-              </div>
+              </motion.div>
 
               <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wider ${
                 isLight
@@ -290,7 +316,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
                 Bicara & transkrip
               </p>
             </div>
-          </button>
+          </motion.button>
 
           {/* KARTU 2: CHECKLIST HARI INI */}
           <button
@@ -298,7 +324,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
             onClick={handleOpenAgenda}
             className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-all duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] ${
               isLight
-                ? 'bg-gradient-to-b from-white via-teal-50/20 to-teal-50/40 hover:from-white hover:to-teal-100/40 border-teal-200/80 hover:border-teal-300 text-slate-900'
+                ? 'bg-gradient-to-b from-[#F8FCFB] via-[#F2FAF8] to-[#E9F6F2] hover:from-white hover:to-[#E0F2EC] border-teal-200/80 hover:border-teal-300 text-slate-900'
                 : 'bg-gradient-to-b from-[#131d2e] to-[#0d1522] hover:from-[#17243a] hover:to-[#101b2c] border-[#223147] hover:border-teal-500/40 text-slate-100 shadow-black/20'
             }`}
             title="Lihat Checklist Agenda Hari Ini"
@@ -310,12 +336,34 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
                 : 'bg-gradient-to-r from-transparent via-teal-400/80 to-transparent opacity-40 group-hover:opacity-100'
             }`} />
 
-            {/* Ambient Background Corner Glow on Hover */}
-            <div className={`pointer-events-none absolute -right-6 -bottom-6 w-20 h-20 rounded-full blur-xl transition-opacity duration-300 ${
-              isLight
-                ? 'bg-teal-400/10 group-hover:bg-teal-400/20'
-                : 'bg-teal-500/10 group-hover:bg-teal-500/20'
-            }`} />
+            {/* Layered Wave Ribbon Overlay Bawah */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 160 64"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-300 group-hover:scale-[1.03] origin-bottom"
+            >
+              <defs>
+                <linearGradient id="qa-wave-teal-a" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor={isLight ? '#2dd4bf' : '#14b8a6'} stopOpacity={isLight ? 0.04 : 0.03} />
+                  <stop offset="55%" stopColor={isLight ? '#0d9488' : '#2dd4bf'} stopOpacity={isLight ? 0.18 : 0.14} />
+                  <stop offset="100%" stopColor={isLight ? '#0f766e' : '#5eead4'} stopOpacity={isLight ? 0.34 : 0.26} />
+                </linearGradient>
+                <linearGradient id="qa-wave-teal-b" x1="0%" y1="100%" x2="100%" y2="20%">
+                  <stop offset="0%" stopColor={isLight ? '#5eead4' : '#2dd4bf'} stopOpacity={isLight ? 0.15 : 0.11} />
+                  <stop offset="60%" stopColor={isLight ? '#14b8a6' : '#0d9488'} stopOpacity={isLight ? 0.23 : 0.17} />
+                  <stop offset="100%" stopColor={isLight ? '#047857' : '#99f6e4'} stopOpacity={isLight ? 0.22 : 0.16} />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0,48 C48,36 96,52 160,12 L160,64 L0,64 Z"
+                fill="url(#qa-wave-teal-a)"
+              />
+              <path
+                d="M0,54 C46,60 88,24 160,36 L160,64 L0,64 Z"
+                fill="url(#qa-wave-teal-b)"
+              />
+            </svg>
 
             {/* Baris Atas: Ikon + Badge Status */}
             <div className="flex items-center justify-between w-full relative z-10 mb-2">
@@ -352,12 +400,16 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
           </button>
 
           {/* KARTU 3: KAMERA STRUK AI */}
-          <button
+          <motion.button
             type="button"
+            layoutId={enableSharedLayout ? 'qa-receipt-surface' : undefined}
+            transition={sharedSpring}
+            whileHover={prefersReducedMotion ? undefined : { y: -2 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
             onClick={() => setIsReceiptModalOpen(true)}
-            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-all duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] ${
+            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-colors duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md ${
               isLight
-                ? 'bg-gradient-to-b from-white via-emerald-50/20 to-emerald-50/40 hover:from-white hover:to-emerald-100/40 border-emerald-200/80 hover:border-emerald-300 text-slate-900'
+                ? 'bg-gradient-to-b from-[#F8FCFA] via-[#F1FAF6] to-[#E8F6EF] hover:from-white hover:to-[#DFF2E9] border-emerald-200/80 hover:border-emerald-300 text-slate-900'
                 : 'bg-gradient-to-b from-[#13231e] to-[#0c1814] hover:from-[#182b25] hover:to-[#10201a] border-[#1e382f] hover:border-emerald-500/40 text-slate-100 shadow-black/20'
             }`}
             title="Scan Struk Belanja dengan Kamera AI"
@@ -369,22 +421,48 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
                 : 'bg-gradient-to-r from-transparent via-emerald-400/80 to-transparent opacity-40 group-hover:opacity-100'
             }`} />
 
-            {/* Ambient Background Corner Glow on Hover */}
-            <div className={`pointer-events-none absolute -right-6 -bottom-6 w-20 h-20 rounded-full blur-xl transition-opacity duration-300 ${
-              isLight
-                ? 'bg-emerald-400/10 group-hover:bg-emerald-400/20'
-                : 'bg-emerald-500/10 group-hover:bg-emerald-500/20'
-            }`} />
+            {/* Layered Wave Ribbon Overlay Bawah */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 160 64"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-300 group-hover:scale-[1.03] origin-bottom"
+            >
+              <defs>
+                <linearGradient id="qa-wave-emerald-a" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor={isLight ? '#34d399' : '#10b981'} stopOpacity={isLight ? 0.04 : 0.03} />
+                  <stop offset="55%" stopColor={isLight ? '#059669' : '#34d399'} stopOpacity={isLight ? 0.18 : 0.14} />
+                  <stop offset="100%" stopColor={isLight ? '#047857' : '#6ee7b7'} stopOpacity={isLight ? 0.34 : 0.26} />
+                </linearGradient>
+                <linearGradient id="qa-wave-emerald-b" x1="0%" y1="100%" x2="100%" y2="20%">
+                  <stop offset="0%" stopColor={isLight ? '#6ee7b7' : '#34d399'} stopOpacity={isLight ? 0.15 : 0.11} />
+                  <stop offset="60%" stopColor={isLight ? '#10b981' : '#059669'} stopOpacity={isLight ? 0.23 : 0.17} />
+                  <stop offset="100%" stopColor={isLight ? '#065f46' : '#a7f3d0'} stopOpacity={isLight ? 0.22 : 0.16} />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0,48 C48,36 96,52 160,12 L160,64 L0,64 Z"
+                fill="url(#qa-wave-emerald-a)"
+              />
+              <path
+                d="M0,54 C46,60 88,24 160,36 L160,64 L0,64 Z"
+                fill="url(#qa-wave-emerald-b)"
+              />
+            </svg>
 
             {/* Baris Atas: Ikon + Badge Status */}
             <div className="flex items-center justify-between w-full relative z-10 mb-2">
-              <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-all duration-300 shadow-xs relative ${
-                isLight 
-                  ? 'bg-emerald-700 text-white shadow-emerald-700/20 group-hover:scale-105 group-hover:bg-emerald-800' 
-                  : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 group-hover:bg-emerald-500/25 group-hover:text-emerald-300 group-hover:border-emerald-400/60 group-hover:scale-105'
-              }`}>
+              <motion.div
+                layoutId={enableSharedLayout ? 'qa-receipt-icon' : undefined}
+                transition={sharedSpring}
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-colors duration-300 shadow-xs relative ${
+                  isLight 
+                    ? 'bg-emerald-700 text-white shadow-emerald-700/20 group-hover:bg-emerald-800' 
+                    : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 group-hover:bg-emerald-500/25 group-hover:text-emerald-300 group-hover:border-emerald-400/60'
+                }`}
+              >
                 <Camera className="w-4.5 h-4.5 sm:w-5 sm:h-5 stroke-[2.2]" />
-              </div>
+              </motion.div>
 
               <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wider ${
                 isLight
@@ -408,7 +486,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
                 Foto &amp; catat struk
               </p>
             </div>
-          </button>
+          </motion.button>
 
         </div>
       </section>
@@ -420,6 +498,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
         onFinishSaveDirectly={handleSaveVoiceNote}
         theme={theme}
         title="Catat Suara Cepat"
+        sharedLayoutPrefix={enableSharedLayout ? 'qa-voice' : undefined}
       />
 
       {/* Modal Kamera Struk AI */}
@@ -429,6 +508,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
         onSaveTransaction={handleSaveScannedReceipt}
         currencySymbol={currencySymbol}
         theme={theme}
+        sharedLayoutPrefix={enableSharedLayout ? 'qa-receipt' : undefined}
       />
 
       {/* Modal Dialog Catat Transaksi Cepat */}

@@ -1,9 +1,11 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
   Check, 
   X, 
   Flag, 
   Trash2,
+  MoreVertical,
+  Edit3,
   CheckSquare,
   LayoutGrid,
   ChevronLeft,
@@ -80,17 +82,54 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
   const [pendingDays, setPendingDays] = useState<Record<string, Record<number, TaskDayStatus>>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
-  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Menu titik tiga (Edit & Hapus), konfirmasi hapus, dan modal edit agenda
+  const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null);
+  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
+  const [pendingDeleteModalTask, setPendingDeleteModalTask] = useState<Task | null>(null);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editFlagged, setEditFlagged] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    return () => {
-      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    if (!openMenuTaskId) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuTaskId(null);
+        setConfirmDeleteTaskId(null);
+      }
     };
-  }, []);
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [openMenuTaskId]);
+
+  useEffect(() => {
+    if (!openMenuTaskId && !editingTask && !pendingDeleteModalTask) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuTaskId(null);
+        setConfirmDeleteTaskId(null);
+        setEditingTask(null);
+        setPendingDeleteModalTask(null);
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [openMenuTaskId, editingTask, pendingDeleteModalTask]);
 
   // Generate array [1, 2, ..., totalDaysInMonth]
-  const daysArray = Array.from({ length: totalDaysInMonth }, (_, i) => i + 1);
+  const daysArray = useMemo(
+    () => Array.from({ length: totalDaysInMonth }, (_, i) => i + 1),
+    [totalDaysInMonth]
+  );
+
+  // Precompute metadata tanggal sebulan penuh agar tidak membuat puluhan objek Date setiap render
+  const daysMetadata = useMemo(
+    () => daysArray.map((day) => ({ day, info: getDayInfo(year, monthIndex, day) })),
+    [daysArray, year, monthIndex]
+  );
 
   // Cek apakah hari pada agenda sudah tersimpan di database (terkunci & tidak bisa diubah)
   const isDayLocked = (task: Task, day: number): boolean => {
@@ -127,7 +166,6 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
   // Helper update pendingDays secara aman
   const setPendingStatus = (taskId: string, day: number, status: TaskDayStatus) => {
     setSaveError(null);
-    setSaveSuccessMsg(null);
     setPendingDays((prev) => {
       const taskMap = { ...(prev[taskId] || {}) };
       if (status === null) {
@@ -216,7 +254,6 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
     try {
       await onUpdateTasks(updatedTasks);
       setPendingDays({});
-      setSaveSuccessMsg('Berhasil disimpan ke database! Ceklis kini terkunci dan tidak dapat diubah lagi.');
       onShowToast?.('Agenda berhasil disimpan ke database & dikunci!');
       triggerConfetti({
         particleCount: 40,
@@ -224,10 +261,6 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
         origin: { y: 0.7 },
         colors: ['#10b981', '#14b8a6', '#34d399'],
       });
-      if (successTimerRef.current) clearTimeout(successTimerRef.current);
-      successTimerRef.current = setTimeout(() => {
-        setSaveSuccessMsg(null);
-      }, 4500);
     } catch (err: any) {
       setSaveError(err?.message || 'Gagal menyimpan ke database. Silakan periksa koneksi lalu coba lagi.');
     } finally {
@@ -236,22 +269,34 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
   };
 
 
-  // Helper to calculate consistency percentage for a task (including pending preview)
-  const calculateTaskConsistency = (task: Task): number => {
-    let recordedCount = 0;
-    let doneCount = 0;
+  // Precompute jumlah tugas selesai per hari & persentase konsistensi per tugas
+  const { doneCountByDay, consistencyByTaskId } = useMemo(() => {
+    const dayCounts: Record<number, number> = {};
+    const taskConsistency: Record<string, number> = {};
 
-    for (let d = 1; d <= totalDaysInMonth; d++) {
-      const st = getEffectiveDayStatus(task, d);
-      if (st === 'done' || st === 'missed') {
-        recordedCount++;
-        if (st === 'done') doneCount++;
+    for (const task of tasks) {
+      let recordedCount = 0;
+      let doneCount = 0;
+      const taskPending = pendingDays[task.id];
+
+      for (let d = 1; d <= totalDaysInMonth; d++) {
+        const saved = task.days?.[d];
+        const effective: TaskDayStatus =
+          saved === 'done' || saved === 'missed' ? saved : taskPending?.[d] ?? null;
+        if (effective === 'done' || effective === 'missed') {
+          recordedCount++;
+          if (effective === 'done') {
+            doneCount++;
+            dayCounts[d] = (dayCounts[d] || 0) + 1;
+          }
+        }
       }
+
+      taskConsistency[task.id] = recordedCount === 0 ? 0 : Math.round((doneCount / recordedCount) * 100);
     }
 
-    if (recordedCount === 0) return 0;
-    return Math.round((doneCount / recordedCount) * 100);
-  };
+    return { doneCountByDay: dayCounts, consistencyByTaskId: taskConsistency };
+  }, [tasks, pendingDays, totalDaysInMonth]);
 
   // Helper to get color styling for percentage pill
   const getConsistencyBadgeClass = (percentage: number) => {
@@ -264,13 +309,8 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
     return 'bg-rose-500/20 border border-rose-500/40 text-rose-300 font-bold shadow-xs';
   };
 
-  // Delete task (dilindungi jika sudah memiliki riwayat ceklis tersimpan di database)
+  // Hapus agenda (aktif untuk semua agenda)
   const handleDeleteTask = async (taskId: string) => {
-    const target = tasks.find((t) => t.id === taskId);
-    if (target && Object.values(target.days || {}).some((v) => v === 'done' || v === 'missed')) {
-      onShowToast?.('Agenda yang sudah memiliki ceklis tersimpan di database terkunci & tidak dapat dihapus.');
-      return;
-    }
     setPendingDays((prev) => {
       const next = { ...prev };
       delete next[taskId];
@@ -278,8 +318,42 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
     });
     try {
       await onUpdateTasks(tasks.filter((t) => t.id !== taskId));
+      onShowToast?.('Agenda berhasil dihapus.');
     } catch {
       onShowToast?.('Gagal menghapus agenda.');
+    }
+  };
+
+  // Buka modal edit agenda
+  const openEditTaskModal = (task: Task) => {
+    setEditingTask(task);
+    setEditTitle(task.title);
+    setEditFlagged(Boolean(task.flagged));
+  };
+
+  const hasEditTaskChanges =
+    editingTask !== null &&
+    editTitle.trim().length > 0 &&
+    (editTitle.trim() !== editingTask.title || editFlagged !== Boolean(editingTask.flagged));
+
+  const handleSaveEditedTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTask || !hasEditTaskChanges || isSavingEdit) return;
+    setIsSavingEdit(true);
+    try {
+      await onUpdateTasks(
+        tasks.map((t) =>
+          t.id === editingTask.id
+            ? { ...t, title: editTitle.trim(), flagged: editFlagged }
+            : t
+        )
+      );
+      setEditingTask(null);
+      onShowToast?.('Agenda berhasil diperbarui.');
+    } catch {
+      onShowToast?.('Gagal memperbarui agenda.');
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -300,7 +374,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
   const isSelectedDayToday = isCurrentMonthActive && currentRealDay === selectedDay;
 
   // Selected day statistics
-  const dayDoneCount = tasks.filter((t) => getEffectiveDayStatus(t, selectedDay) === 'done').length;
+  const dayDoneCount = doneCountByDay[selectedDay] || 0;
   const dayPercent = tasks.length > 0 ? Math.round((dayDoneCount / tasks.length) * 100) : 0;
 
   return (
@@ -308,17 +382,15 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
       id="agenda-harian-card"
       className={`${
         isLight ? 'text-slate-900' : 'text-white'
-      } relative transition-all duration-300`}
+      } relative`}
     >
       {/* ========================================================================= */}
       {/* MODE 1: CEKLIS HARIAN (MOBILE TOUCH-OPTIMIZED - NO OVERLAPPING COLUMNS) */}
       {/* ========================================================================= */}
       {viewMode === 'daily' && (
         <div className="space-y-4 relative z-10">
-          {/* Day Navigator Bar */}
-          <div className={`p-3 rounded-2xl border space-y-3 ${
-            isLight ? 'bg-slate-50 border-slate-200 shadow-xs' : 'bg-white/[0.03] border-white/10'
-          }`}>
+          {/* Kontrol Navigasi Hari, Pencarian & Tampilan (Terbuka Tanpa Kartu Besar) */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -368,11 +440,10 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
             {/* Quick Day Scroller Ribbon */}
             <div className="overflow-x-auto custom-scrollbar pb-1 -mx-1 px-1">
               <div className="flex items-center gap-1.5 min-w-max">
-                {daysArray.map((day) => {
-                  const dInfo = getDayInfo(year, monthIndex, day);
+                {daysMetadata.map(({ day, info: dInfo }) => {
                   const isDaySelected = selectedDay === day;
                   const isDayToday = isCurrentMonthActive && currentRealDay === day;
-                  const doneInDay = tasks.filter((t) => getEffectiveDayStatus(t, day) === 'done').length;
+                  const doneInDay = doneCountByDay[day] || 0;
                   const allDone = tasks.length > 0 && doneInDay === tasks.length;
 
                   return (
@@ -380,7 +451,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                       key={`day-btn-${day}`}
                       type="button"
                       onClick={() => setSelectedDay(day)}
-                      className={`px-2.5 py-1.5 rounded-xl flex flex-col items-center min-w-[38px] transition-all cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-xl flex flex-col items-center min-w-[38px] transition-colors duration-150 cursor-pointer ${
                         isDaySelected
                           ? isLight 
                             ? 'bg-[#003B2F] text-white font-bold shadow-md scale-105' 
@@ -416,7 +487,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
             {/* Pengalih Tampilan: Ceklis Harian vs Matriks 31 Hari */}
             <div
               className={`grid grid-cols-2 gap-1 p-1 rounded-xl border ${
-                isLight ? 'bg-white border-slate-200' : 'bg-white/5 border-white/10'
+                isLight ? 'bg-slate-100/90 border-slate-200' : 'bg-white/5 border-white/10'
               }`}
             >
               <button
@@ -443,13 +514,9 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
               </button>
             </div>
 
-            {/* Pencarian & Filter Terintegrasi di Dalam Kartu Navigasi Hari */}
+            {/* Pencarian & Filter */}
             {onSearchChange && (
-              <div
-                className={`pt-2.5 border-t flex flex-col sm:flex-row gap-2 ${
-                  isLight ? 'border-slate-200/80' : 'border-white/10'
-                }`}
-              >
+              <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
                   <Search
                     className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
@@ -480,42 +547,6 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                     </button>
                   )}
                 </div>
-
-                {onFilterTypeChange && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onFilterTypeChange('all')}
-                      className={`flex-1 sm:flex-initial px-3 py-2 text-[11px] font-bold rounded-xl transition-all cursor-pointer ${
-                        filterType === 'all'
-                          ? isLight
-                            ? 'bg-[#003B2F] text-white shadow-xs'
-                            : 'bg-teal-600 text-white shadow-xs'
-                          : isLight
-                          ? 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                          : 'bg-white/5 text-white/60 hover:text-white hover:bg-white/10 border border-white/10'
-                      }`}
-                    >
-                      Semua ({totalTasksCount ?? tasks.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onFilterTypeChange('flagged')}
-                      className={`flex-1 sm:flex-initial px-3 py-2 text-[11px] font-bold rounded-xl flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                        filterType === 'flagged'
-                          ? isLight
-                            ? 'bg-rose-100 border border-rose-400 text-rose-800'
-                            : 'bg-rose-500/30 border border-rose-500/50 text-rose-200'
-                          : isLight
-                          ? 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                          : 'bg-white/5 text-white/60 hover:text-white hover:bg-white/10 border border-white/10'
-                      }`}
-                    >
-                      <Flag className="w-3 h-3" />
-                      <span>Prioritas ({flaggedTasksCount ?? tasks.filter((t) => t.flagged).length})</span>
-                    </button>
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -537,13 +568,16 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                 const status = getEffectiveDayStatus(task, selectedDay);
                 const isDone = status === 'done';
                 const isMissed = status === 'missed';
-                const consistency = calculateTaskConsistency(task);
-                const hasSavedHistory = Object.values(task.days || {}).some((v) => v === 'done' || v === 'missed');
+                const consistency = consistencyByTaskId[task.id] ?? 0;
+                const isMenuOpen = openMenuTaskId === task.id;
+                const isConfirmingDelete = confirmDeleteTaskId === task.id;
 
                 return (
                   <div
                     key={`daily-task-${task.id}`}
-                    className={`p-3.5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 ${
+                    className={`relative p-3.5 rounded-2xl border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 ${
+                      isMenuOpen ? 'z-30' : 'z-0'
+                    } ${
                       isDone
                         ? isLight 
                           ? 'bg-emerald-50/90 border-emerald-300 shadow-sm'
@@ -674,7 +708,10 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div
+                        ref={isMenuOpen ? menuContainerRef : null}
+                        className="relative flex items-center gap-1"
+                      >
                         <button
                           type="button"
                           onClick={() => handleToggleFlag(task.id)}
@@ -690,19 +727,112 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
 
                         <button
                           type="button"
-                          disabled={hasSavedHistory}
-                          onClick={() => handleDeleteTask(task.id)}
-                          className={`p-2 rounded-xl transition-colors ${
-                            hasSavedHistory
-                              ? 'opacity-30 cursor-not-allowed text-slate-400'
-                              : isLight 
-                                ? 'text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer' 
-                                : 'text-white/30 hover:text-rose-400 hover:bg-white/10 cursor-pointer'
+                          onClick={() => {
+                            setConfirmDeleteTaskId(null);
+                            setOpenMenuTaskId((prev) => (prev === task.id ? null : task.id));
+                          }}
+                          aria-label={`Opsi untuk agenda ${task.title}`}
+                          aria-haspopup="menu"
+                          aria-expanded={isMenuOpen}
+                          title="Opsi Agenda (Edit & Hapus)"
+                          className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                            isMenuOpen
+                              ? isLight
+                                ? 'bg-slate-200 text-slate-900'
+                                : 'bg-white/15 text-white'
+                              : isLight
+                                ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                : 'text-white/50 hover:text-white hover:bg-white/10'
                           }`}
-                          title={hasSavedHistory ? 'Agenda dengan ceklis tersimpan tidak dapat dihapus' : 'Hapus Agenda'}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <MoreVertical className="w-3.5 h-3.5" />
                         </button>
+
+                        {isMenuOpen && (
+                          <div
+                            role="menu"
+                            aria-label={`Menu opsi ${task.title}`}
+                            className={`absolute right-0 top-full mt-1.5 w-48 rounded-2xl border p-1.5 shadow-xl z-40 ${
+                              isLight
+                                ? 'bg-white border-slate-200 text-slate-800'
+                                : 'bg-[#0F172A] border-slate-700 text-slate-100'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuTaskId(null);
+                                setConfirmDeleteTaskId(null);
+                                openEditTaskModal(task);
+                              }}
+                              className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                                isLight
+                                  ? 'hover:bg-slate-100 text-slate-700'
+                                  : 'hover:bg-white/10 text-slate-200'
+                              }`}
+                            >
+                              <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                              <span>Edit</span>
+                            </button>
+
+                            {!isConfirmingDelete ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => setConfirmDeleteTaskId(task.id)}
+                                className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                                  isLight
+                                    ? 'hover:bg-rose-50 text-rose-600'
+                                    : 'hover:bg-rose-500/15 text-rose-400'
+                                }`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Hapus</span>
+                              </button>
+                            ) : (
+                              <div
+                                className={`mt-1 p-2 rounded-xl border space-y-2 ${
+                                  isLight
+                                    ? 'bg-rose-50/80 border-rose-200'
+                                    : 'bg-rose-500/10 border-rose-500/30'
+                                }`}
+                              >
+                                <p
+                                  className={`text-[11px] font-semibold ${
+                                    isLight ? 'text-rose-800' : 'text-rose-200'
+                                  }`}
+                                >
+                                  Yakin ingin menghapus?
+                                </p>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteTaskId(null)}
+                                    className={`flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                                      isLight
+                                        ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                                        : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                                    }`}
+                                  >
+                                    Batal
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeleteTaskId(null);
+                                      setOpenMenuTaskId(null);
+                                      void handleDeleteTask(task.id);
+                                    }}
+                                    className="flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+                                  >
+                                    Ya, Hapus
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -768,16 +898,15 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
               <thead>
                 <tr>
                   {/* Left Column: Agenda Title (Sticky only on desktop, compact on mobile to prevent overlapping) */}
-                  <th className={`font-bold text-[11px] tracking-wider uppercase border-b py-3 pr-3 w-[130px] md:w-auto md:min-w-[200px] md:max-w-[220px] md:sticky md:left-0 backdrop-blur-md z-20 ${
+                  <th className={`font-bold text-[11px] tracking-wider uppercase border-b py-3 pr-3 w-[130px] md:w-auto md:min-w-[200px] md:max-w-[220px] md:sticky md:left-0 z-20 ${
                     isLight 
                       ? 'bg-white text-slate-900 border-slate-200' 
-                      : 'bg-[#0d0d12]/95 text-white/50 border-white/10'
+                      : 'bg-[#0d0d12] text-white/50 border-white/10'
                   }`}>
                     Agenda / Tugas
                   </th>
 
-                  {daysArray.map((day) => {
-                    const dayInfo = getDayInfo(year, monthIndex, day);
+                  {daysMetadata.map(({ day, info: dayInfo }) => {
                     const isToday = isCurrentMonthActive && currentRealDay === day;
 
                     return (
@@ -813,10 +942,10 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                   })}
 
                   {/* Right Column: Konsistensi (Sticky ONLY on desktop md:screens so it doesn't overlap day cells on mobile) */}
-                  <th className={`font-bold text-[11px] text-right tracking-wider uppercase border-b py-3 pl-4 min-w-[90px] md:sticky md:right-0 backdrop-blur-md z-20 ${
+                  <th className={`font-bold text-[11px] text-right tracking-wider uppercase border-b py-3 pl-4 min-w-[90px] md:sticky md:right-0 z-20 ${
                     isLight 
                       ? 'bg-white text-slate-900 border-slate-200' 
-                      : 'bg-[#0d0d12]/95 text-white/50 border-white/10'
+                      : 'bg-[#0d0d12] text-white/50 border-white/10'
                   }`}>
                     Konsistensi
                   </th>
@@ -825,7 +954,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
 
               <tbody>
                 {tasks.map((task) => {
-                  const consistency = calculateTaskConsistency(task);
+                  const consistency = consistencyByTaskId[task.id] ?? 0;
                   const badgeClass = getConsistencyBadgeClass(consistency);
 
                   return (
@@ -864,10 +993,11 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                           </div>
 
                           {/* Quick action controls */}
-                          <div className="flex md:hidden md:group-hover:flex items-center space-x-0.5 opacity-80">
+                          <div className="flex md:hidden md:group-hover:flex items-center space-x-0.5 opacity-85">
                             <button
+                              type="button"
                               onClick={() => handleToggleFlag(task.id)}
-                              className={`p-1 rounded-lg transition-colors ${
+                              className={`p-1 rounded-lg transition-colors cursor-pointer ${
                                 task.flagged 
                                   ? 'text-rose-500' 
                                   : isLight ? 'text-slate-400 hover:text-rose-500' : 'text-white/40 hover:text-rose-400'
@@ -878,14 +1008,21 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={Object.values(task.days || {}).some((v) => v === 'done' || v === 'missed')}
-                              onClick={() => handleDeleteTask(task.id)}
-                              className={`p-1 rounded-lg transition-colors ${
-                                Object.values(task.days || {}).some((v) => v === 'done' || v === 'missed')
-                                  ? 'opacity-30 cursor-not-allowed text-slate-400'
-                                  : isLight ? 'text-slate-400 hover:text-rose-600 cursor-pointer' : 'text-white/40 hover:text-rose-400 cursor-pointer'
+                              onClick={() => openEditTaskModal(task)}
+                              className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                isLight ? 'text-slate-400 hover:text-teal-700' : 'text-white/40 hover:text-teal-300'
                               }`}
-                              title={Object.values(task.days || {}).some((v) => v === 'done' || v === 'missed') ? 'Agenda dengan ceklis tersimpan tidak dapat dihapus' : 'Hapus Agenda'}
+                              title="Edit Agenda"
+                            >
+                              <Edit3 className="w-2.5 h-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteModalTask(task)}
+                              className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                isLight ? 'text-slate-400 hover:text-rose-600' : 'text-white/40 hover:text-rose-400'
+                              }`}
+                              title="Hapus Agenda"
                             >
                               <Trash2 className="w-2.5 h-2.5" />
                             </button>
@@ -920,7 +1057,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                                 handleCellClick(task.id, day);
                               }}
                               onContextMenu={(e) => handleCellContextMenu(e, task.id, day)}
-                              className={`relative w-7 h-7 sm:w-7.5 sm:h-7.5 mx-auto rounded-lg flex items-center justify-center transition-all duration-200 shrink-0 font-bold ${
+                              className={`relative w-7 h-7 sm:w-7.5 sm:h-7.5 mx-auto rounded-lg flex items-center justify-center transition-colors duration-150 shrink-0 font-bold ${
                                 locked
                                   ? isDone
                                     ? isLight
@@ -998,7 +1135,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
       {/* ========================================================================= */}
       {/* TANDA / BAR SIMPAN DI BAGIAN BAWAH (MUNCUL SAAT ADA CEKLIS BARU)         */}
       {/* ========================================================================= */}
-      {(pendingCount > 0 || saveError || saveSuccessMsg) && (
+      {(pendingCount > 0 || saveError) && (
         <div className="mt-5 relative z-10 space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200">
           {saveError && (
             <div className={`p-3 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
@@ -1006,17 +1143,6 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
             }`}>
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
               <span>{saveError}</span>
-            </div>
-          )}
-
-          {saveSuccessMsg && pendingCount === 0 && (
-            <div className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2.5 ${
-              isLight
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
-            }`}>
-              <Lock className="w-4 h-4 shrink-0 text-emerald-500" />
-              <span>{saveSuccessMsg}</span>
             </div>
           )}
 
@@ -1028,7 +1154,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
               <button
                 type="button"
                 id="btn-save-agenda-checklist"
-                disabled={isSaving}
+                disabled={isSaving || pendingCount === 0}
                 onClick={handleSavePending}
                 className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 shadow-md disabled:opacity-60 disabled:cursor-wait ${
                   isLight
@@ -1050,6 +1176,171 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal Edit Agenda */}
+      {editingTask && (
+        <div
+          onClick={() => setEditingTask(null)}
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 p-4"
+        >
+          <form
+            onSubmit={handleSaveEditedTask}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl border p-5 sm:p-6 space-y-4 shadow-2xl ${
+              isLight
+                ? 'bg-white border-slate-200 text-slate-900'
+                : 'bg-[#101B33] border-slate-700/80 text-white'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="text-base font-black tracking-tight">Edit Agenda</h4>
+              <button
+                type="button"
+                onClick={() => setEditingTask(null)}
+                className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
+                  isLight ? 'text-slate-400 hover:bg-slate-100 hover:text-slate-700' : 'text-white/50 hover:bg-white/10 hover:text-white'
+                }`}
+                aria-label="Tutup modal edit"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="edit-agenda-title"
+                  className={`block text-[11px] font-bold mb-1.5 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}
+                >
+                  Nama Agenda / Tugas
+                </label>
+                <input
+                  id="edit-agenda-title"
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  placeholder="Masukkan nama agenda..."
+                  autoFocus
+                  className={`w-full text-xs sm:text-sm p-3 rounded-xl border outline-hidden font-bold transition-colors ${
+                    isLight
+                      ? 'bg-slate-50 border-slate-300 text-slate-950 focus:bg-white focus:border-teal-600'
+                      : 'bg-[#0B1222] border-slate-700 text-white focus:border-teal-400'
+                  }`}
+                />
+              </div>
+
+              <label
+                className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-colors ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                    : 'bg-white/5 border-white/10 hover:border-white/20'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-bold">
+                  <Flag className={`w-3.5 h-3.5 ${editFlagged ? 'text-rose-500 fill-rose-500' : 'text-slate-400'}`} />
+                  <span>Tandai sebagai Prioritas</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={editFlagged}
+                  onChange={(e) => setEditFlagged(e.target.checked)}
+                  className="accent-rose-500 w-4 h-4 cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingTask(null)}
+                className={`flex-1 py-2.5 rounded-xl font-bold text-xs border transition-colors cursor-pointer ${
+                  isLight
+                    ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                    : 'bg-white/5 border-white/10 text-white/85 hover:bg-white/10'
+                }`}
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={!hasEditTaskChanges || isSavingEdit}
+                className={`flex-1 py-2.5 rounded-xl font-black text-xs shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isLight
+                    ? 'bg-[#003B2F] hover:bg-[#002a21] text-white'
+                    : 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950'
+                }`}
+              >
+                {isSavingEdit ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Menyimpan...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Simpan</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Agenda (dari Mode Matriks) */}
+      {pendingDeleteModalTask && (
+        <div
+          onClick={() => setPendingDeleteModalTask(null)}
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 p-4"
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-3xl border p-5 sm:p-6 space-y-4 shadow-2xl ${
+              isLight
+                ? 'bg-white border-slate-200 text-slate-900'
+                : 'bg-[#101B33] border-slate-700/80 text-white'
+            }`}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-500 flex items-center justify-center mx-auto">
+              <Trash2 className="w-6 h-6 stroke-[2.2]" />
+            </div>
+            <div className="text-center space-y-1.5">
+              <h4 className="text-base font-black tracking-tight">Yakin ingin menghapus?</h4>
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                Apakah Anda yakin ingin menghapus agenda{' '}
+                <strong className="font-bold text-rose-500">{pendingDeleteModalTask.title}</strong>?
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteModalTask(null)}
+                className={`flex-1 py-2.5 rounded-xl font-bold text-xs border transition-colors cursor-pointer ${
+                  isLight
+                    ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                    : 'bg-white/5 border-white/10 text-white/85 hover:bg-white/10'
+                }`}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idToDelete = pendingDeleteModalTask.id;
+                  setPendingDeleteModalTask(null);
+                  void handleDeleteTask(idToDelete);
+                }}
+                className="flex-1 py-2.5 rounded-xl font-bold text-xs bg-rose-600 hover:bg-rose-700 text-white shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Ya, Hapus</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

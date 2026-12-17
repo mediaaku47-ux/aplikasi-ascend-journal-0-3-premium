@@ -1,1216 +1,1314 @@
-import React, { memo, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  Target,
-  Plus,
-  Check,
-  Trash2,
-  CheckCircle2,
-  Award,
-  X,
-  Bell,
-  Clock,
+  ArrowRight,
   Calendar,
+  Check,
+  CheckCircle2,
+  Coins,
+  Edit3,
+  MoreVertical,
+  PauseCircle,
+  Plus,
+  Target,
+  Trash2,
+  X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { TargetItem, TargetPeriod } from '../../types';
-import { TargetIllustration, TargetCategoryIllustration } from '../TargetIllustration';
-import { triggerConfetti } from '../../utils/confetti';
 import {
-  isWebNotificationSupported,
-  isIOSNotStandalone,
-  getNotificationPermissionStatus,
-  requestNotificationPermission,
-  saveNotificationSettings,
-  sendTargetConfirmationNotification,
-  sendTargetTestNotification,
-} from '../../utils/notifications';
+  TARGET_GOAL_CATEGORIES,
+  TARGET_GOAL_STATUSES,
+  TargetGoalCategory,
+  TargetGoalStatus,
+  TargetGoalType,
+  TargetItem,
+} from '../../types';
+import { TargetCategoryIllustration, TargetIllustration } from '../TargetIllustration';
+import { UnifiedPageHeader } from '../HeaderCurveOverlay';
+import {
+  getSavingsTargetProgress,
+  getTargetDeadlineMeta,
+  normalizeTargetItem,
+} from '../../utils/targetUtils';
+import { formatCurrency } from '../../utils/formatters';
+import { RollingCurrency, RollingNumber } from '../RollingNumber';
 
 interface TargetsViewProps {
   targets: TargetItem[];
-  onToggleTarget: (id: string) => void;
-  onAddTarget: (newTarget: Omit<TargetItem, 'id' | 'createdAt'>) => void;
+  onAddTarget: (newTarget: {
+    title: string;
+    targetType: TargetGoalType;
+    category: TargetGoalCategory;
+    status: TargetGoalStatus;
+    targetAmount?: number;
+    deadlineDate?: string;
+  }) => void;
+  onUpdateTarget: (
+    id: string,
+    updates: {
+      title: string;
+      targetType: TargetGoalType;
+      category: TargetGoalCategory;
+      status: TargetGoalStatus;
+      targetAmount?: number;
+      deadlineDate?: string;
+    }
+  ) => void;
+  onUpdateTargetStatus: (id: string, status: TargetGoalStatus) => void;
   onDeleteTarget: (id: string) => void;
-  onToggleSubTask: (targetId: string, subTaskId: string) => void;
-  onDeleteSubTask: (targetId: string, subTaskId: string) => void;
+  currencySymbol?: string;
+  onNavigateToFinance?: () => void;
   theme?: 'dark' | 'light';
 }
 
-interface WeekDayInfo {
-  iso: string;
-  shortLabel: string;
-  dayNum: number;
-  isToday: boolean;
-  isPastOrToday: boolean;
+interface StatusStyleMeta {
+  icon: React.ComponentType<{ className?: string }>;
+  textClass: string;
+  activeSegmentClass: string;
 }
 
-const formatIsoLocal = (date: Date): string => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
+const MAX_TARGET_TITLE_WORDS = 6;
+const MAX_TARGET_TITLE_CHARS = 45;
 
-const parseIsoLocal = (iso: string): Date => {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
-};
-
-const addDaysIso = (baseDate: Date, days: number): string => {
-  const copy = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
-  copy.setDate(copy.getDate() + days);
-  return formatIsoLocal(copy);
-};
-
-const addMonthsIso = (baseDate: Date, months: number): string => {
-  const copy = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
-  copy.setMonth(copy.getMonth() + months);
-  return formatIsoLocal(copy);
-};
-
-const formatDateIndoFull = (iso: string): string => {
-  if (!iso) return '';
-  const dateObj = parseIsoLocal(iso);
-  return new Intl.DateTimeFormat('id-ID', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(dateObj);
-};
-
-const diffDaysBetweenIso = (fromIso: string, toIso: string): number => {
-  const a = parseIsoLocal(fromIso);
-  const b = parseIsoLocal(toIso);
-  return Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
-};
-
-const getCurrentWeekMeta = () => {
-  const now = new Date();
-  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayIso = formatIsoLocal(todayLocal);
-  const jsDay = todayLocal.getDay(); // 0 = Minggu, 1 = Senin, ..., 6 = Sabtu
-  const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
-
-  const monday = new Date(todayLocal);
-  monday.setDate(todayLocal.getDate() + mondayOffset);
-
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-
-  const dayNames = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-  const weekDays: WeekDayInfo[] = dayNames.map((shortLabel, idx) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + idx);
-    const iso = formatIsoLocal(d);
-    return {
-      iso,
-      shortLabel,
-      dayNum: d.getDate(),
-      isToday: iso === todayIso,
-      isPastOrToday: d.getTime() <= todayLocal.getTime(),
-    };
-  });
-
-  const monthFmt = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' });
-  const weekRangeLabel = `${monthFmt.format(monday)} – ${monthFmt.format(sunday)} ${sunday.getFullYear()}`;
-  const isEndOfWeek = jsDay === 0;
-  const daysUntilEndOfWeek = jsDay === 0 ? 0 : 7 - jsDay;
-
-  return {
-    todayIso,
-    weekKey: formatIsoLocal(monday),
-    weekRangeLabel,
-    weekDays,
-    isEndOfWeek,
-    daysUntilEndOfWeek,
-  };
-};
-
-interface TargetCardProps {
-  target: TargetItem;
-  isLight: boolean;
-  todayIso: string;
-  weekDays: WeekDayInfo[];
-  isEndOfWeek: boolean;
-  onToggleTarget: (id: string) => void;
-  onDeleteTarget: (id: string) => void;
-  onToggleSubTask: (targetId: string, subTaskId: string) => void;
-  onDeleteSubTask: (targetId: string, subTaskId: string) => void;
+function countTitleWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
 }
 
-const TargetCard: React.FC<TargetCardProps> = memo(
-  ({
-    target,
-    isLight,
-    todayIso,
-    weekDays,
-    isEndOfWeek,
-    onToggleTarget,
-    onDeleteTarget,
-    onToggleSubTask,
-    onDeleteSubTask,
-  }) => {
-    const subtasks = target.subtasks || [];
-    const hasSubtasks = subtasks.length > 0;
-
-    const completedDates = useMemo(() => {
-      const raw = Array.isArray(target.completedDates) ? target.completedDates : [];
-      if (raw.length === 0 && target.completed) {
-        return [target.lastCompletedDate || todayIso];
-      }
-      return raw;
-    }, [target.completedDates, target.completed, target.lastCompletedDate, todayIso]);
-
-    const weeklyDoneCount = useMemo(
-      () => weekDays.filter((d) => completedDates.includes(d.iso)).length,
-      [weekDays, completedDates]
-    );
-
-    const isDoneToday = completedDates.includes(todayIso) || Boolean(target.completed);
-    const isWeeklyFull = weeklyDoneCount >= 7;
-    const isWeeklyAppreciated = isWeeklyFull || (isEndOfWeek && weeklyDoneCount >= 5);
-
-    const activeDateRef = isDoneToday ? target.lastCompletedDate || todayIso : todayIso;
-    const deadlineDiffDays = target.deadlineDate ? diffDaysBetweenIso(activeDateRef, target.deadlineDate) : null;
-    const isBeforeDeadline = deadlineDiffDays !== null && deadlineDiffDays > 0;
-    const isOnDeadlineDate = deadlineDiffDays === 0;
-
-    const actionButtonLabel = isBeforeDeadline
-      ? 'Target Tercapai Lebih Cepat'
-      : isOnDeadlineDate
-        ? 'Target Tercapai Sesuai Waktunya'
-        : isDoneToday
-          ? 'Target Tercapai'
-          : 'Capai Target';
-
-    const handleToggleTodayWithCelebration = () => {
-      const willCompleteToday = !isDoneToday;
-      const projectedWeeklyCount = willCompleteToday
-        ? weeklyDoneCount + (completedDates.includes(todayIso) ? 0 : 1)
-        : weeklyDoneCount;
-      if (
-        willCompleteToday &&
-        (Boolean(target.deadlineDate) || projectedWeeklyCount >= 7 || (isEndOfWeek && projectedWeeklyCount >= 5))
-      ) {
-        void triggerConfetti({ particleCount: 90, spread: 72, origin: { y: 0.7 } });
-      }
-      onToggleTarget(target.id);
-    };
-
-    const cardSurfaceClass = isWeeklyAppreciated
-      ? isLight
-        ? 'bg-emerald-50/90 border-emerald-300/90 text-slate-950 shadow-sm'
-        : 'bg-[#0F1E1B] border-emerald-500/45 text-white shadow-lg'
-      : isDoneToday
-        ? isLight
-          ? 'bg-teal-50/60 border-teal-300/80 text-slate-950 shadow-sm'
-          : 'bg-[#0F1C22] border-teal-500/35 text-white shadow-lg'
-        : isLight
-          ? 'bg-white border-slate-200/90 hover:border-teal-400 text-slate-950 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] hover:shadow-md'
-          : 'bg-[#0F172A] border-slate-800 hover:border-teal-500/40 text-white shadow-lg';
-
-    return (
-      <motion.div
-        layout="position"
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97 }}
-        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className={`p-4 sm:p-5 rounded-2xl border transition-colors duration-200 flex flex-col gap-3.5 relative overflow-hidden ${cardSurfaceClass}`}
-      >
-        {/* Header Row: Category Illustration, Title, Delete */}
-        <div className="flex items-center justify-between gap-3 relative z-10">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <TargetCategoryIllustration
-              category={target.category}
-              theme={isLight ? 'light' : 'dark'}
-              className="w-11 h-11 sm:w-12 sm:h-12"
-            />
-
-            <div className="min-w-0 flex-1">
-              <h3
-                className={`text-sm sm:text-base font-black leading-snug transition-colors ${
-                  isLight ? 'text-slate-950' : 'text-white'
-                }`}
-              >
-                {target.title}
-              </h3>
-            </div>
-          </div>
-
-          {/* Top-Right Corner: Delete Action */}
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.9 }}
-            onClick={() => onDeleteTarget(target.id)}
-            className={`p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
-              isLight
-                ? 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-                : 'text-white/35 hover:text-rose-400 hover:bg-white/10'
-            }`}
-            title="Hapus Target"
-          >
-            <Trash2 className="w-4 h-4" />
-          </motion.button>
-        </div>
-
-        {/* Ringkasan Batas Hari & Pengingat atau Capaian 1 Minggu */}
-        <div
-          className={`pt-3 border-t relative z-10 ${
-            isLight ? 'border-slate-100' : 'border-slate-800/80'
-          }`}
-        >
-          {target.deadlineDate ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span
-                className={`inline-flex items-center gap-1.5 font-bold ${
-                  todayIso > target.deadlineDate && !isDoneToday
-                    ? isLight
-                      ? 'text-rose-600'
-                      : 'text-rose-400'
-                    : todayIso === target.deadlineDate && !isDoneToday
-                      ? isLight
-                        ? 'text-amber-700'
-                        : 'text-amber-300'
-                      : isLight
-                        ? 'text-slate-700'
-                        : 'text-slate-300'
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5 shrink-0" />
-                <span>Batas target kamu: {formatDateIndoFull(target.deadlineDate)}</span>
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 font-semibold ${
-                  isLight ? 'text-slate-500' : 'text-white/55'
-                }`}
-              >
-                <Bell className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {target.reminderMode === 'daily'
-                    ? `Diingatkan setiap hari pada jam ${target.reminderTime || '09:00'}`
-                    : 'Diingatkan saat hari target selesai'}
-                </span>
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className={`font-bold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
-                Capaian 1 Minggu (Sen – Min)
-              </span>
-              <span className={`font-mono tabular-nums font-bold ${isLight ? 'text-slate-500' : 'text-white/50'}`}>
-                {weeklyDoneCount}/7 hari
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Apresiasi & Kalimat Afirmasi/Penyemangat Saat Target Tercapai */}
-        {isDoneToday && target.deadlineDate && (
-          <motion.div
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className={`px-3.5 py-2.5 rounded-xl border flex items-start gap-2.5 relative z-10 ${
-              isBeforeDeadline
-                ? isLight
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                  : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
-                : isLight
-                  ? 'bg-amber-50 border-amber-200 text-amber-950'
-                  : 'bg-amber-500/15 border-amber-400/30 text-amber-100'
-            }`}
-          >
-            <Award
-              className={`w-5 h-5 shrink-0 mt-0.5 ${
-                isBeforeDeadline
-                  ? isLight
-                    ? 'text-emerald-600'
-                    : 'text-emerald-300'
-                  : isLight
-                    ? 'text-amber-600'
-                    : 'text-amber-300'
-              }`}
-            />
-            <div className="space-y-0.5 text-xs leading-relaxed">
-              <p className="font-black">
-                {isBeforeDeadline
-                  ? 'Wah ngeri! 🔥'
-                  : isOnDeadlineDate
-                    ? 'Target tercapai sesuai waktunya! ✨'
-                    : 'Target berhasil diselesaikan! 💪'}
-              </p>
-              <p className="font-medium opacity-90">
-                {isBeforeDeadline
-                  ? 'Kamu berhasil menuntaskan targetmu lebih cepat dari batas waktunya. Kecepatan dan konsistensimu luar biasa, pertahankan energi positif ini!'
-                  : isOnDeadlineDate
-                    ? 'Luar biasa! Terus jaga komitmen dan semangatmu—setiap target yang selesai tepat waktu membuktikan kamu selalu bisa diandalkan!'
-                    : 'Hebat! Kamu tetap berkomitmen menuntaskan targetmu hingga selesai. Terus melangkah maju!'}
-              </p>
-            </div>
-          </motion.div>
-        )}
-
-        {/* Apresiasi Akhir Minggu di Dalam Kartu Jika Tercapai */}
-        {!target.deadlineDate && isWeeklyAppreciated && (
-          <motion.div
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 relative z-10 ${
-              isLight
-                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Award className={`w-5 h-5 shrink-0 ${isLight ? 'text-amber-600' : 'text-amber-300'}`} />
-              <p className="text-xs font-bold leading-snug">
-                Apresiasi Minggu Ini! Target Anda tercapai dengan konsisten ({weeklyDoneCount}/7 hari). Kerja bagus!
-              </p>
-            </div>
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.94 }}
-              onClick={() => void triggerConfetti({ particleCount: 90, spread: 75 })}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                isLight
-                  ? 'bg-amber-200/80 hover:bg-amber-300 text-amber-950'
-                  : 'bg-amber-400/20 hover:bg-amber-400/30 text-amber-200'
-              }`}
-            >
-              Rayakan
-            </motion.button>
-          </motion.div>
-        )}
-
-        {/* Checklist Sub-Tugas Items (jika ada) */}
-        {hasSubtasks && (
-          <div
-            className={`pt-3 border-t space-y-2 relative z-10 ${
-              isLight ? 'border-slate-100' : 'border-slate-800/80'
-            }`}
-          >
-            <ul className="space-y-1.5">
-              <AnimatePresence initial={false}>
-                {subtasks.map((sub) => (
-                  <motion.li
-                    key={sub.id}
-                    layout="position"
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, x: -8 }}
-                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    className={`group flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl transition-colors ${
-                      sub.completed
-                        ? isLight
-                          ? 'bg-emerald-50/70'
-                          : 'bg-emerald-500/10'
-                        : isLight
-                          ? 'hover:bg-slate-50'
-                          : 'hover:bg-white/[0.04]'
-                    }`}
-                  >
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => onToggleSubTask(target.id, sub.id)}
-                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <span
-                        className={`w-4.5 h-4.5 rounded-md flex items-center justify-center border transition-all duration-200 shrink-0 ${
-                          sub.completed
-                            ? 'bg-emerald-500 border-emerald-500 text-white'
-                            : isLight
-                              ? 'bg-white border-slate-300 group-hover:border-teal-500 text-transparent'
-                              : 'bg-white/5 border-white/25 group-hover:border-sky-400 text-transparent'
-                        }`}
-                      >
-                        <Check className="w-3 h-3 stroke-[3]" />
-                      </span>
-                      <span
-                        className={`text-xs font-semibold truncate transition-all duration-200 ${
-                          sub.completed
-                            ? isLight
-                              ? 'text-slate-400 line-through'
-                              : 'text-white/45 line-through'
-                            : isLight
-                              ? 'text-slate-800'
-                              : 'text-slate-200'
-                        }`}
-                      >
-                        {sub.title}
-                      </span>
-                    </motion.button>
-
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSubTask(target.id, sub.id)}
-                      className={`p-1 rounded-lg opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-all cursor-pointer shrink-0 ${
-                        isLight
-                          ? 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-                          : 'text-white/35 hover:text-rose-400 hover:bg-white/10'
-                      }`}
-                      title="Hapus sub-tugas"
-                      aria-label={`Hapus sub-tugas ${sub.title}`}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </motion.li>
-                ))}
-              </AnimatePresence>
-            </ul>
-          </div>
-        )}
-
-        {/* Footer Controls: Completion Action */}
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 pt-3 border-t relative z-10 ${
-            isLight ? 'border-slate-100' : 'border-slate-800'
-          }`}
-        >
-          <span className={`text-xs font-semibold leading-relaxed flex-1 min-w-[220px] ${isLight ? 'text-slate-600' : 'text-white/65'}`}>
-            {isDoneToday
-              ? isBeforeDeadline
-                ? 'Wah ngeri! Target tercapai lebih cepat sebelum batas waktunya.'
-                : isOnDeadlineDate
-                  ? 'Mantap! Target tercapai sesuai waktunya.'
-                  : 'Selamat! Target kamu sudah tercatat tercapai.'
-              : target.deadlineDate
-                ? (() => {
-                    const remainingDays = diffDaysBetweenIso(todayIso, target.deadlineDate);
-                    const formattedDate = formatDateIndoFull(target.deadlineDate);
-                    const jam = target.reminderTime || '09:00';
-                    if (remainingDays === 0) {
-                      return target.reminderMode === 'daily'
-                        ? `Batas target kamu hari ini (${formattedDate}) dan kamu harus mencapainya. Kamu akan diingatkan pada jam ${jam} agar kamu mencapai targetmu.`
-                        : `Batas target kamu hari ini (${formattedDate}) dan kamu harus mencapainya, dan nanti kamu akan diingatkan ketika hari selesai target.`;
-                    }
-                    if (remainingDays < 0) {
-                      return `Batas target kamu (${formattedDate}) telah lewat. Segera selesaikan agar kamu mencapai targetmu.`;
-                    }
-                    return target.reminderMode === 'daily'
-                      ? `Batas target kamu ${formattedDate} dan kamu harus mencapainya, dan kamu akan diingatkan setiap hari pada jam ${jam} dalam ${remainingDays} hari ke depan agar kamu mencapai targetmu.`
-                      : `Batas target kamu ${formattedDate} dan kamu harus mencapainya, dan nanti kamu akan diingatkan ketika hari selesai target.`;
-                  })()
-                : 'Kamu harus mencapainya agar kamu mencapai targetmu.'}
-          </span>
-
-          <div className="flex items-center gap-2">
-            {isDoneToday ? (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                transition={{ type: 'spring', stiffness: 450, damping: 26 }}
-                onClick={handleToggleTodayWithCelebration}
-                className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
-                  isLight
-                    ? 'bg-emerald-100 border-emerald-300 text-emerald-900 hover:bg-emerald-200'
-                    : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
-                }`}
-                title="Target sudah tercapai. Klik untuk membatalkan"
-              >
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>{actionButtonLabel}</span>
-              </motion.button>
-            ) : (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                transition={{ type: 'spring', stiffness: 450, damping: 26 }}
-                onClick={handleToggleTodayWithCelebration}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  isLight
-                    ? 'bg-white hover:bg-teal-50 border-slate-300 hover:border-teal-400 text-slate-800 hover:text-teal-900 shadow-xs'
-                    : 'bg-white/5 hover:bg-sky-500/15 border-white/15 hover:border-sky-400/50 text-white/85 hover:text-white'
-                }`}
-                title="Tandai target tercapai"
-              >
-                <Check className={`w-3.5 h-3.5 ${isLight ? 'text-teal-600' : 'text-sky-400'}`} />
-                <span>{actionButtonLabel}</span>
-              </motion.button>
-            )}
-          </div>
-        </div>
-      </motion.div>
-    );
+function getStatusMeta(status: TargetGoalStatus, isLight: boolean): StatusStyleMeta {
+  switch (status) {
+    case 'Nonaktif':
+      return {
+        icon: PauseCircle,
+        textClass: isLight ? 'text-slate-600' : 'text-slate-400',
+        activeSegmentClass: isLight
+          ? 'bg-slate-700 text-white border-slate-700 shadow-xs'
+          : 'bg-slate-700 text-slate-200 border-slate-500',
+      };
+    case 'Aktif':
+    default:
+      return {
+        icon: CheckCircle2,
+        textClass: isLight ? 'text-emerald-700' : 'text-emerald-300',
+        activeSegmentClass: isLight
+          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+          : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50',
+      };
   }
-);
+}
 
-TargetCard.displayName = 'TargetCard';
+interface CardIllustrationTint {
+  cardClass: string;
+  dividerClass: string;
+  menuButtonIdleClass: string;
+  menuButtonOpenClass: string;
+  progressTrackClass: string;
+}
+
+function getCardIllustrationTint(
+  category: TargetGoalCategory,
+  isSavings: boolean,
+  isLight: boolean
+): CardIllustrationTint {
+  if (isSavings) {
+    return {
+      cardClass: isLight
+        ? 'bg-gradient-to-br from-cyan-100/85 via-cyan-50/95 to-teal-100/75 border-cyan-300/90 hover:border-cyan-500 shadow-xs'
+        : 'bg-gradient-to-br from-[#0E3342] via-[#102939] to-[#0D2E3B] border-cyan-400/40 hover:border-cyan-300/65 shadow-md',
+      dividerClass: isLight ? 'border-cyan-300/75' : 'border-cyan-400/25',
+      menuButtonIdleClass: isLight
+        ? 'bg-white/80 hover:bg-cyan-100 text-cyan-900 border-cyan-300/80'
+        : 'bg-cyan-950/70 hover:bg-cyan-900/70 text-cyan-100 border-cyan-400/35',
+      menuButtonOpenClass: isLight
+        ? 'bg-cyan-200 text-cyan-950 border-cyan-400'
+        : 'bg-cyan-900/85 text-white border-cyan-300/50',
+      progressTrackClass: isLight ? 'bg-cyan-200/75' : 'bg-cyan-950/85',
+    };
+  }
+
+  switch (category) {
+    case 'Spiritual':
+    case 'Finansial':
+      return {
+        cardClass: isLight
+          ? 'bg-gradient-to-br from-emerald-100/85 via-emerald-50/95 to-teal-100/70 border-emerald-300/90 hover:border-emerald-500 shadow-xs'
+          : 'bg-gradient-to-br from-[#0C3328] via-[#0F2A24] to-[#0D3026] border-emerald-400/40 hover:border-emerald-300/65 shadow-md',
+        dividerClass: isLight ? 'border-emerald-300/75' : 'border-emerald-400/25',
+        menuButtonIdleClass: isLight
+          ? 'bg-white/80 hover:bg-emerald-100 text-emerald-900 border-emerald-300/80'
+          : 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-100 border-emerald-400/35',
+        menuButtonOpenClass: isLight
+          ? 'bg-emerald-200 text-emerald-950 border-emerald-400'
+          : 'bg-emerald-900/85 text-white border-emerald-300/50',
+        progressTrackClass: isLight ? 'bg-emerald-200/75' : 'bg-emerald-950/85',
+      };
+    case 'Pendidikan':
+      return {
+        cardClass: isLight
+          ? 'bg-gradient-to-br from-blue-100/85 via-blue-50/95 to-indigo-100/75 border-blue-300/90 hover:border-blue-500 shadow-xs'
+          : 'bg-gradient-to-br from-[#152B52] via-[#142342] to-[#172B4D] border-blue-400/40 hover:border-blue-300/65 shadow-md',
+        dividerClass: isLight ? 'border-blue-300/75' : 'border-blue-400/25',
+        menuButtonIdleClass: isLight
+          ? 'bg-white/80 hover:bg-blue-100 text-blue-900 border-blue-300/80'
+          : 'bg-blue-950/70 hover:bg-blue-900/70 text-blue-100 border-blue-400/35',
+        menuButtonOpenClass: isLight
+          ? 'bg-blue-200 text-blue-950 border-blue-400'
+          : 'bg-blue-900/85 text-white border-blue-300/50',
+        progressTrackClass: isLight ? 'bg-blue-200/75' : 'bg-blue-950/85',
+      };
+    case 'Karier':
+      return {
+        cardClass: isLight
+          ? 'bg-gradient-to-br from-teal-100/85 via-teal-50/95 to-cyan-100/75 border-teal-300/90 hover:border-teal-500 shadow-xs'
+          : 'bg-gradient-to-br from-[#0D3439] via-[#0F2A30] to-[#0D3236] border-teal-400/40 hover:border-teal-300/65 shadow-md',
+        dividerClass: isLight ? 'border-teal-300/75' : 'border-teal-400/25',
+        menuButtonIdleClass: isLight
+          ? 'bg-white/80 hover:bg-teal-100 text-teal-900 border-teal-300/80'
+          : 'bg-teal-950/70 hover:bg-teal-900/70 text-teal-100 border-teal-400/35',
+        menuButtonOpenClass: isLight
+          ? 'bg-teal-200 text-teal-950 border-teal-400'
+          : 'bg-teal-900/85 text-white border-teal-300/50',
+        progressTrackClass: isLight ? 'bg-teal-200/75' : 'bg-teal-950/85',
+      };
+    case 'Pengembangan Diri':
+      return {
+        cardClass: isLight
+          ? 'bg-gradient-to-br from-violet-100/85 via-violet-50/95 to-purple-100/75 border-violet-300/90 hover:border-violet-500 shadow-xs'
+          : 'bg-gradient-to-br from-[#271C4A] via-[#1E1A3B] to-[#291C4D] border-violet-400/40 hover:border-violet-300/65 shadow-md',
+        dividerClass: isLight ? 'border-violet-300/75' : 'border-violet-400/25',
+        menuButtonIdleClass: isLight
+          ? 'bg-white/80 hover:bg-violet-100 text-violet-900 border-violet-300/80'
+          : 'bg-violet-950/70 hover:bg-violet-900/70 text-violet-100 border-violet-400/35',
+        menuButtonOpenClass: isLight
+          ? 'bg-violet-200 text-violet-950 border-violet-400'
+          : 'bg-violet-900/85 text-white border-violet-300/50',
+        progressTrackClass: isLight ? 'bg-violet-200/75' : 'bg-violet-950/85',
+      };
+    case 'Pribadi':
+    default:
+      return {
+        cardClass: isLight
+          ? 'bg-gradient-to-br from-rose-100/85 via-rose-50/95 to-pink-100/75 border-rose-300/90 hover:border-rose-500 shadow-xs'
+          : 'bg-gradient-to-br from-[#3B172B] via-[#2B1626] to-[#361628] border-rose-400/40 hover:border-rose-300/65 shadow-md',
+        dividerClass: isLight ? 'border-rose-300/75' : 'border-rose-400/25',
+        menuButtonIdleClass: isLight
+          ? 'bg-white/80 hover:bg-rose-100 text-rose-900 border-rose-300/80'
+          : 'bg-rose-950/70 hover:bg-rose-900/70 text-rose-100 border-rose-400/35',
+        menuButtonOpenClass: isLight
+          ? 'bg-rose-200 text-rose-950 border-rose-400'
+          : 'bg-rose-900/85 text-white border-rose-300/50',
+        progressTrackClass: isLight ? 'bg-rose-200/75' : 'bg-rose-950/85',
+      };
+  }
+}
 
 export const TargetsView: React.FC<TargetsViewProps> = ({
   targets,
-  onToggleTarget,
   onAddTarget,
+  onUpdateTarget,
+  onUpdateTargetStatus,
   onDeleteTarget,
-  onToggleSubTask,
-  onDeleteSubTask,
+  currencySymbol = 'Rp',
+  onNavigateToFinance,
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
-  const [filterPeriod, setFilterPeriod] = useState<TargetPeriod | 'all'>('daily');
-  const [isAdding, setIsAdding] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
+  const enableSharedLayout = !prefersReducedMotion;
+  const sharedSpring = prefersReducedMotion
+    ? { duration: 0 }
+    : { type: 'spring' as const, stiffness: 360, damping: 32, mass: 0.85 };
 
-  const weekMeta = useMemo(() => getCurrentWeekMeta(), []);
-
-  // New Target Form State
-  const [newTitle, setNewTitle] = useState('');
-  const [newPeriod, setNewPeriod] = useState<TargetPeriod>('daily');
-  const [newDuration, setNewDuration] = useState(3);
-  const [newCategory, setNewCategory] = useState('Produktif');
-  const [newDeadlineDate, setNewDeadlineDate] = useState<string>(() => addDaysIso(new Date(), 3));
-  const [newReminderMode, setNewReminderMode] = useState<'daily' | 'deadline_only'>('daily');
-  const [newReminderTime, setNewReminderTime] = useState('09:00');
-
-  // Status izin notifikasi HP & perangkat pengguna
-  const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() =>
-    getNotificationPermissionStatus()
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTargetId, setEditingTargetId] = useState<string | null>(null);
+  const [formTitle, setFormTitle] = useState('');
+  const [formTargetAmount, setFormTargetAmount] = useState('');
+  const [formDeadlineDate, setFormDeadlineDate] = useState('');
+  const [formCategory, setFormCategory] = useState<TargetGoalCategory>('Pribadi');
+  const [formStatus, setFormStatus] = useState<TargetGoalStatus>('Aktif');
+  const [formError, setFormError] = useState<string | null>(null);
+  const isFinancialCategory = formCategory === 'Finansial';
+  const titleWordCount = useMemo(() => countTitleWords(formTitle), [formTitle]);
+  const formDeadlinePreview = useMemo(
+    () => getTargetDeadlineMeta(formDeadlineDate),
+    [formDeadlineDate]
   );
-  const [isRequestingNotif, setIsRequestingNotif] = useState(false);
-  const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
-  const iosNeedsHomeScreen = useMemo(() => isIOSNotStandalone(), []);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [isAddButtonPopping, setIsAddButtonPopping] = useState(false);
+  const popResetTimerRef = useRef<number | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const syncPermission = () => {
-      setNotifPermission(getNotificationPermissionStatus());
+    return () => {
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
     };
-    syncPermission();
-    window.addEventListener('focus', syncPermission);
-    return () => window.removeEventListener('focus', syncPermission);
-  }, [isAdding]);
+  }, []);
 
-  const handleEnableDeviceNotifications = async () => {
-    if (!isWebNotificationSupported()) {
-      setNotifPermission('unsupported');
-      setNotifFeedback(
-        iosNeedsHomeScreen
-          ? 'Di iPhone/iPad, ketuk ikon Bagikan lalu "Tambahkan ke Layar Utama" terlebih dahulu.'
-          : 'Browser ini belum mendukung notifikasi perangkat.'
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+        setConfirmDeleteId(null);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuId(null);
+        setConfirmDeleteId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [openMenuId]);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsModalOpen(false);
+        setFormError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModalOpen]);
+
+  const normalizedTargets = useMemo(
+    () => targets.map((t) => normalizeTargetItem(t)),
+    [targets]
+  );
+
+  const editingTarget = useMemo(
+    () => (editingTargetId ? normalizedTargets.find((t) => t.id === editingTargetId) : undefined),
+    [editingTargetId, normalizedTargets]
+  );
+
+  const openAddModal = () => {
+    if (!prefersReducedMotion) {
+      setIsAddButtonPopping(true);
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+      popResetTimerRef.current = window.setTimeout(() => {
+        setIsAddButtonPopping(false);
+      }, 220);
+    }
+    setEditingTargetId(null);
+    setFormTitle('');
+    setFormTargetAmount('');
+    setFormDeadlineDate('');
+    setFormCategory('Pribadi');
+    setFormStatus('Aktif');
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (target: TargetItem) => {
+    const normalized = normalizeTargetItem(target);
+    const editCategory: TargetGoalCategory =
+      normalized.targetType === 'savings' ? 'Finansial' : normalized.category;
+    setEditingTargetId(normalized.id);
+    setFormTitle(normalized.title);
+    setFormCategory(editCategory);
+    setFormTargetAmount(
+      editCategory === 'Finansial' && normalized.targetAmount
+        ? String(normalized.targetAmount)
+        : ''
+    );
+    setFormDeadlineDate(normalized.deadlineDate || '');
+    setFormStatus(normalized.status);
+    setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setEditingTargetId(null);
+    setFormError(null);
+  };
+
+  const parsedTargetAmount = useMemo(() => {
+    const num = Number(formTargetAmount);
+    return Number.isFinite(num) && num > 0 ? Math.round(num) : 0;
+  }, [formTargetAmount]);
+
+  const hasTargetChanges = useMemo(() => {
+    if (!editingTargetId || !editingTarget) return true;
+    const initialCategory: TargetGoalCategory =
+      editingTarget.targetType === 'savings' ? 'Finansial' : editingTarget.category;
+    const initialTitle = editingTarget.title.trim();
+    const initialAmount =
+      initialCategory === 'Finansial' && editingTarget.targetAmount
+        ? Math.round(editingTarget.targetAmount)
+        : 0;
+    const initialDeadline = (editingTarget.deadlineDate || '').trim();
+    const initialStatus = editingTarget.status;
+    const currentAmount = isFinancialCategory ? parsedTargetAmount : 0;
+
+    return (
+      formTitle.trim() !== initialTitle ||
+      formCategory !== initialCategory ||
+      currentAmount !== initialAmount ||
+      formDeadlineDate.trim() !== initialDeadline ||
+      formStatus !== initialStatus
+    );
+  }, [
+    editingTargetId,
+    editingTarget,
+    formTitle,
+    formCategory,
+    isFinancialCategory,
+    parsedTargetAmount,
+    formDeadlineDate,
+    formStatus,
+  ]);
+
+  const canSubmitTarget = useMemo(() => {
+    const cleanTitle = formTitle.trim();
+    if (!cleanTitle) return false;
+    if (countTitleWords(cleanTitle) > MAX_TARGET_TITLE_WORDS) return false;
+    if (cleanTitle.length > MAX_TARGET_TITLE_CHARS) return false;
+    if (isFinancialCategory && parsedTargetAmount <= 0) return false;
+    if (editingTargetId && !hasTargetChanges) return false;
+    return true;
+  }, [formTitle, isFinancialCategory, parsedTargetAmount, editingTargetId, hasTargetChanges]);
+
+  const handleSubmitForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingTargetId && !hasTargetChanges) return;
+    const cleanTitle = formTitle.trim();
+    if (!cleanTitle) {
+      setFormError(
+        isFinancialCategory
+          ? 'Masukkan nama target finansial Anda terlebih dahulu.'
+          : 'Masukkan nama target atau cita-cita Anda terlebih dahulu.'
       );
       return;
     }
-    setIsRequestingNotif(true);
-    setNotifFeedback(null);
-    try {
-      const perm = await requestNotificationPermission();
-      const latest = getNotificationPermissionStatus();
-      setNotifPermission(latest);
-      if (perm === 'granted') {
-        saveNotificationSettings({ enabled: true, targetReminders: true });
-        const sent = await sendTargetTestNotification(newTitle.trim() || undefined);
-        setNotifFeedback(
-          sent
-            ? 'Notifikasi aktif! Cek bilah notifikasi HP / perangkat Anda.'
-            : 'Izin notifikasi diaktifkan. Pengingat target telah siap digunakan.'
-        );
-      } else if (perm === 'denied') {
-        setNotifFeedback('Izin notifikasi ditolak. Aktifkan lewat Setelan Situs browser Anda.');
-      }
-    } finally {
-      setIsRequestingNotif(false);
+
+    if (countTitleWords(cleanTitle) > MAX_TARGET_TITLE_WORDS) {
+      setFormError(`Judul target maksimal ${MAX_TARGET_TITLE_WORDS} kata agar pas di kartu.`);
+      return;
     }
-  };
 
-  const handleTestDeviceNotif = async () => {
-    setIsRequestingNotif(true);
-    setNotifFeedback(null);
-    try {
-      const sent = await sendTargetTestNotification(newTitle.trim() || undefined);
-      setNotifPermission(getNotificationPermissionStatus());
-      setNotifFeedback(
-        sent
-          ? 'Notifikasi uji coba terkirim ke HP / perangkat Anda!'
-          : 'Pastikan izin notifikasi browser/HP sudah diizinkan.'
-      );
-    } finally {
-      setIsRequestingNotif(false);
+    if (cleanTitle.length > MAX_TARGET_TITLE_CHARS) {
+      setFormError(`Judul target maksimal ${MAX_TARGET_TITLE_CHARS} huruf agar pas di kartu.`);
+      return;
     }
-  };
 
-  const filteredTargets = useMemo(
-    () => (filterPeriod === 'all' ? targets : targets.filter((t) => t.period === filterPeriod)),
-    [targets, filterPeriod]
-  );
+    if (isFinancialCategory && parsedTargetAmount <= 0) {
+      setFormError('Masukkan nominal target dana yang lebih dari Rp 0.');
+      return;
+    }
 
-  const computeDeadlineFromDuration = (period: TargetPeriod, duration: number): string => {
-    const now = new Date();
-    if (period === 'weekly') return addDaysIso(now, duration * 7);
-    if (period === 'monthly') return addMonthsIso(now, duration);
-    return addDaysIso(now, duration);
-  };
+    const effectiveType: TargetGoalType = isFinancialCategory ? 'savings' : 'life';
+    const cleanDeadlineDate = formDeadlineDate.trim() || undefined;
 
-  const handlePeriodChange = (period: TargetPeriod) => {
-    setNewPeriod(period);
-    const nextDur =
-      period === 'weekly'
-        ? Math.max(1, Math.min(3, newDuration || 1))
-        : period === 'monthly'
-          ? Math.max(1, Math.min(12, newDuration || 1))
-          : Math.max(1, Math.min(30, newDuration || 3));
-    setNewDuration(nextDur);
-    setNewDeadlineDate(computeDeadlineFromDuration(period, nextDur));
-  };
-
-  const handleDurationChange = (nextDur: number) => {
-    setNewDuration(nextDur);
-    setNewDeadlineDate(computeDeadlineFromDuration(newPeriod, nextDur));
-  };
-
-  const handleDeadlineDateChange = (dateStr: string) => {
-    if (!dateStr) return;
-    const clampedIso = dateStr < weekMeta.todayIso ? weekMeta.todayIso : dateStr;
-    setNewDeadlineDate(clampedIso);
-    const daysDiff = Math.max(1, diffDaysBetweenIso(weekMeta.todayIso, clampedIso));
-    if (newPeriod === 'weekly') {
-      setNewDuration(Math.max(1, Math.min(3, Math.ceil(daysDiff / 7))));
-    } else if (newPeriod === 'monthly') {
-      setNewDuration(Math.max(1, Math.min(12, Math.ceil(daysDiff / 30))));
+    if (editingTargetId) {
+      onUpdateTarget(editingTargetId, {
+        title: cleanTitle,
+        targetType: effectiveType,
+        category: formCategory,
+        status: formStatus,
+        targetAmount: isFinancialCategory ? parsedTargetAmount : undefined,
+        deadlineDate: cleanDeadlineDate,
+      });
     } else {
-      setNewDuration(Math.max(1, Math.min(30, daysDiff)));
+      onAddTarget({
+        title: cleanTitle,
+        targetType: effectiveType,
+        category: formCategory,
+        status: formStatus,
+        targetAmount: isFinancialCategory ? parsedTargetAmount : undefined,
+        deadlineDate: cleanDeadlineDate,
+      });
     }
+
+    closeModal();
   };
 
-  const handleSelectReminderMode = (mode: 'daily' | 'deadline_only') => {
-    setNewReminderMode(mode);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTitle = newTitle.trim();
-    if (!cleanTitle) return;
-
-    const clampedDuration =
-      newPeriod === 'weekly'
-        ? Math.max(1, Math.min(3, newDuration))
-        : newPeriod === 'monthly'
-          ? Math.max(1, Math.min(12, newDuration))
-          : Math.max(1, Math.min(30, newDuration));
-
-    const unitLabel = newPeriod === 'weekly' ? 'minggu' : newPeriod === 'monthly' ? 'bulan' : 'hari';
-    const finalDeadline = newDeadlineDate || computeDeadlineFromDuration(newPeriod, clampedDuration);
-    const chosenMode = newReminderMode;
-    const chosenTime = chosenMode === 'daily' ? newReminderTime || '09:00' : undefined;
-
-    onAddTarget({
-      title: cleanTitle,
-      period: newPeriod,
-      targetCount: clampedDuration,
-      currentCount: 0,
-      unit: unitLabel,
-      category: newCategory,
-      completed: false,
-      isManual: true,
-      autoTrack: 'custom',
-      deadlineDate: finalDeadline,
-      reminderMode: chosenMode,
-      reminderTime: chosenTime,
-    });
-
-    if (filterPeriod !== 'all' && filterPeriod !== newPeriod) {
-      setFilterPeriod(newPeriod);
-    }
-
-    setNewTitle('');
-    setNewDuration(3);
-    setNewDeadlineDate(addDaysIso(new Date(), 3));
-    setNewReminderMode('daily');
-    setNewReminderTime('09:00');
-    setNotifFeedback(null);
-    setIsAdding(false);
-
-    if (isWebNotificationSupported()) {
-      let currentPerm = getNotificationPermissionStatus();
-      if (currentPerm === 'default') {
-        currentPerm = await requestNotificationPermission();
-        setNotifPermission(currentPerm);
-      }
-      if (currentPerm === 'granted') {
-        void sendTargetConfirmationNotification(cleanTitle, chosenMode, chosenTime, finalDeadline);
-      }
-    }
+  const handleStatusChange = (target: TargetItem, nextStatus: TargetGoalStatus) => {
+    if (target.status === nextStatus) return;
+    onUpdateTargetStatus(target.id, nextStatus);
   };
 
   return (
-    <div className="space-y-6">
-      {/* View Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2
-            className={`text-2xl font-black tracking-tight flex items-center gap-2 ${
-              isLight ? 'text-slate-950' : 'text-white'
+    <div className="space-y-6 pb-20 sm:pb-8">
+      <UnifiedPageHeader
+        isLight={isLight}
+        idPrefix="targets-hdr"
+        icon={<Target className="w-6 h-6" />}
+        title="Target & Cita-Cita"
+        subtitle="Pantau impian dan target tabunganmu."
+        rightSlot={
+          <motion.button
+            type="button"
+            layoutId={enableSharedLayout ? 'shared-targets-action' : undefined}
+            transition={sharedSpring}
+            whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+            onClick={openAddModal}
+            className={`w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 border shadow-sm transition-colors cursor-pointer will-change-transform ${
+              isLight
+                ? 'bg-white hover:bg-emerald-50 text-[#022C22] border-emerald-200/70 shadow-[0_4px_14px_rgba(2,44,34,0.18)]'
+                : 'bg-teal-400 hover:bg-teal-300 text-slate-950 border-teal-300/50 shadow-[0_4px_14px_rgba(45,212,191,0.2)]'
             }`}
           >
-            <Target className={`w-6 h-6 ${isLight ? 'text-teal-600' : 'text-sky-400'}`} />
-            <span>Target &amp; Gol Produktivitas</span>
-          </h2>
-          <p className={`text-sm mt-0.5 font-medium ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
-            Buat targetmu dan kamu nanti akan diingatkan untuk mencapai targetmu.
-          </p>
-        </div>
+            <motion.span
+              aria-hidden="true"
+              className="inline-flex items-center justify-center will-change-transform"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : isAddButtonPopping
+                  ? { scale: [1, 1.3, 1], rotate: [0, 90, 90] }
+                  : { scale: 1, rotate: 0 }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+            </motion.span>
+            <span>Tambah Target</span>
+          </motion.button>
+        }
+      />
 
-        {/* Segmented Period Filter */}
-        <div
-          className={`flex items-center gap-1 p-1 rounded-xl border ${
-            isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#111827] border-[#263449]'
+      {/* Daftar Target Jangka Panjang & Tabungan */}
+      {normalizedTargets.length === 0 ? (
+        <motion.div
+          layoutId={enableSharedLayout ? 'shared-targets-empty' : undefined}
+          transition={sharedSpring}
+          className={`p-6 sm:p-10 rounded-2xl border flex flex-col items-center text-center gap-4 ${
+            isLight ? 'bg-white border-slate-200/90 shadow-xs' : 'bg-[#111827] border-slate-800'
           }`}
         >
-          {(
-            [
-              { id: 'daily', label: 'Harian' },
-              { id: 'weekly', label: 'Mingguan' },
-              { id: 'monthly', label: 'Bulanan' },
-              { id: 'all', label: 'Semua' },
-            ] as const
-          ).map((tab) => {
-            const active = filterPeriod === tab.id;
+          <TargetIllustration theme={theme} className="w-32 h-32 sm:w-36 sm:h-36" />
+          <div className="max-w-md space-y-1.5">
+            <h3 className={`text-base sm:text-lg font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              Belum ada target yang dicatat
+            </h3>
+            <p className={`text-xs sm:text-sm leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              Catat target kehidupan jangka panjang maupun target tabungan dana yang otomatis tersinkronisasi ke halaman Finansial.
+            </p>
+          </div>
+          <motion.button
+            type="button"
+            onClick={openAddModal}
+            whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+            }
+            className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer will-change-transform ${
+              isLight
+                ? 'bg-[#003B2F] hover:bg-[#025040] text-white'
+                : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+            }`}
+          >
+            <motion.span
+              aria-hidden="true"
+              className="inline-flex items-center justify-center will-change-transform"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : isAddButtonPopping
+                  ? { scale: [1, 1.3, 1], rotate: [0, 90, 90] }
+                  : { scale: 1, rotate: 0 }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+            </motion.span>
+            <span>Tambah Target Pertama</span>
+          </motion.button>
+        </motion.div>
+      ) : (
+        <div className="space-y-3">
+          {normalizedTargets.map((target) => {
+            const meta = getStatusMeta(target.status, isLight);
+            const StatusIcon = meta.icon;
+            const isMenuOpen = openMenuId === target.id;
+            const isConfirmingDelete = confirmDeleteId === target.id;
+            const isSavings = target.targetType === 'savings';
+            const savingsProgress = isSavings ? getSavingsTargetProgress(target) : null;
+            const deadlineMeta = getTargetDeadlineMeta(target.deadlineDate);
+            const cardTint = getCardIllustrationTint(target.category, isSavings, isLight);
+
             return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterPeriod(tab.id)}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? isLight
-                      ? 'bg-white text-slate-950 shadow-xs'
-                      : 'bg-sky-500/20 text-sky-300 border border-sky-400/30'
-                    : isLight
-                      ? 'text-slate-600 hover:text-slate-950'
-                      : 'text-white/55 hover:text-white'
-                }`}
+              <motion.article
+                key={target.id}
+                layoutId={enableSharedLayout ? `shared-target-card-${target.id}` : undefined}
+                transition={sharedSpring}
+                className={`relative p-3.5 sm:p-4 rounded-[10px] border transition-colors ${
+                  isMenuOpen ? 'z-30' : 'z-0'
+                } ${cardTint.cardClass}`}
               >
-                {tab.label}
-              </button>
+                <div className="flex items-start sm:items-center justify-between gap-3">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                    {isSavings ? (
+                      <div
+                        className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${
+                          isLight
+                            ? 'bg-cyan-50/80 border-cyan-200/90'
+                            : 'bg-cyan-950/60 border-cyan-500/30'
+                        }`}
+                      >
+                        <img
+                          src="/assets/aistudio/image_ceb80250.png"
+                          alt="Ikon Target Tabungan"
+                          className="w-7 h-7 object-contain select-none"
+                          loading="lazy"
+                        />
+                      </div>
+                    ) : (
+                      <TargetCategoryIllustration
+                        category={target.category}
+                        theme={theme}
+                        className="w-10 h-10 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0 font-['Poppins',sans-serif]">
+                        <h3
+                          className={`min-w-0 max-w-full text-[15px] sm:text-[17px] font-bold tracking-[-0.01em] leading-[1.35] [overflow-wrap:anywhere] break-words ${
+                            isLight ? 'text-slate-900' : 'text-white'
+                          }`}
+                        >
+                          {target.title}
+                        </h3>
+                        {isSavings && savingsProgress && (
+                          <div
+                            className={`inline-flex items-baseline gap-1.5 px-2.5 py-0.5 rounded-md border-l-2 whitespace-nowrap shrink-0 ${
+                              isLight
+                                ? 'bg-emerald-50/85 border-l-emerald-600 text-emerald-950'
+                                : 'bg-teal-500/10 border-l-teal-400 text-teal-200'
+                            }`}
+                          >
+                            <span className={`text-[11px] font-medium ${isLight ? 'text-emerald-700' : 'text-teal-300/80'}`}>
+                              Target
+                            </span>
+                            <span className="text-xs sm:text-[13px] font-semibold tabular-nums">
+                              <RollingCurrency value={savingsProgress.targetAmount} currencySymbol={currencySymbol} />
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      {deadlineMeta && (
+                        <div
+                          className={`mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium ${
+                            savingsProgress?.isCompleted
+                              ? isLight
+                                ? 'text-emerald-700'
+                                : 'text-emerald-300'
+                              : deadlineMeta.urgency === 'overdue'
+                              ? isLight
+                                ? 'text-rose-700'
+                                : 'text-rose-300'
+                              : deadlineMeta.urgency === 'today' || deadlineMeta.urgency === 'soon'
+                              ? isLight
+                                ? 'text-amber-800'
+                                : 'text-amber-300'
+                              : isLight
+                              ? 'text-slate-600'
+                              : 'text-slate-300/85'
+                          }`}
+                        >
+                          <Calendar className="w-3.5 h-3.5 shrink-0" />
+                          <span>Tenggat: {deadlineMeta.formattedDate}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold">{deadlineMeta.countdownLabel}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    ref={isMenuOpen ? menuContainerRef : null}
+                    className="relative shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setOpenMenuId((prev) => (prev === target.id ? null : target.id));
+                      }}
+                      aria-label={`Opsi untuk target ${target.title}`}
+                      aria-haspopup="menu"
+                      aria-expanded={isMenuOpen}
+                      className={`min-h-[40px] min-w-[40px] rounded-xl border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                        isMenuOpen
+                          ? cardTint.menuButtonOpenClass
+                          : cardTint.menuButtonIdleClass
+                      }`}
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+
+                    {isMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label={`Menu opsi ${target.title}`}
+                        className={`absolute right-0 mt-1.5 w-56 rounded-2xl border p-1.5 shadow-xl z-40 ${
+                          isLight
+                            ? 'bg-white border-slate-200 text-slate-800'
+                            : 'bg-[#0F172A] border-slate-700 text-slate-100'
+                        }`}
+                      >
+                        <div className="px-2.5 py-1.5">
+                          <span
+                            className={`text-[11px] font-bold uppercase tracking-wider ${
+                              isLight ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            Ubah Status
+                          </span>
+                        </div>
+                        <div className="space-y-0.5">
+                          {TARGET_GOAL_STATUSES.map((st) => {
+                            const stMeta = getStatusMeta(st, isLight);
+                            const StIcon = stMeta.icon;
+                            const isActive = target.status === st;
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  handleStatusChange(target, st);
+                                  setOpenMenuId(null);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  isActive
+                                    ? isLight
+                                      ? 'bg-slate-100 text-slate-900'
+                                      : 'bg-white/10 text-white'
+                                    : isLight
+                                      ? 'hover:bg-slate-50 text-slate-700'
+                                      : 'hover:bg-white/5 text-slate-300'
+                                }`}
+                              >
+                                <span className={`inline-flex items-center gap-2 ${stMeta.textClass}`}>
+                                  <StIcon className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{st}</span>
+                                </span>
+                                {isActive && (
+                                  <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div
+                          className={`my-1.5 border-t ${
+                            isLight ? 'border-slate-100' : 'border-slate-800'
+                          }`}
+                        />
+
+                        {isSavings && onNavigateToFinance && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setConfirmDeleteId(null);
+                              onNavigateToFinance();
+                            }}
+                            className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                              isLight
+                                ? 'hover:bg-emerald-50 text-emerald-700'
+                                : 'hover:bg-teal-500/15 text-teal-300'
+                            }`}
+                          >
+                            <Coins className="w-3.5 h-3.5 shrink-0" />
+                            <span>Isi Dana di Finansial</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setConfirmDeleteId(null);
+                            openEditModal(target);
+                          }}
+                          className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                            isLight
+                              ? 'hover:bg-slate-50 text-slate-700'
+                              : 'hover:bg-white/5 text-slate-200'
+                          }`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Edit Target</span>
+                        </button>
+
+                        {!isConfirmingDelete ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => setConfirmDeleteId(target.id)}
+                            className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                              isLight
+                                ? 'hover:bg-rose-50 text-rose-600'
+                                : 'hover:bg-rose-500/15 text-rose-400'
+                            }`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Hapus Target</span>
+                          </button>
+                        ) : (
+                          <div
+                            className={`mt-1 p-2 rounded-xl border space-y-2 ${
+                              isLight
+                                ? 'bg-rose-50/70 border-rose-200'
+                                : 'bg-rose-500/10 border-rose-500/30'
+                            }`}
+                          >
+                            <p
+                              className={`text-[11px] font-semibold ${
+                                isLight ? 'text-rose-800' : 'text-rose-200'
+                              }`}
+                            >
+                              Hapus target ini?
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteTarget(target.id);
+                                  setConfirmDeleteId(null);
+                                  setOpenMenuId(null);
+                                }}
+                                className="flex-1 min-h-[34px] px-2.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className={`flex-1 min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                  isLight
+                                    ? 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                }`}
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bar Statistik & Capaian Nominal Khusus Target Tabungan */}
+                {isSavings && savingsProgress ? (
+                  <div
+                    className={`mt-3 pt-3 border-t space-y-2 ${cardTint.dividerClass}`}
+                  >
+                    {/* Baris Atas Statistik Bar: Sisa di Kiri & Persen di Ujung Kanan */}
+                    <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px]">
+                      {/* Sisa / Kurang */}
+                      {!savingsProgress.isCompleted ? (
+                        <div
+                          className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border whitespace-nowrap shrink-0 ${
+                            isLight
+                              ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                              : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+                          }`}
+                        >
+                          <span className="font-semibold opacity-80">Kurang</span>
+                          <span className="font-mono tabular-nums font-bold">
+                            <RollingCurrency value={savingsProgress.remainingAmount} currencySymbol={currencySymbol} />
+                          </span>
+                        </div>
+                      ) : (
+                        <div
+                          className={`inline-flex items-center px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border font-semibold whitespace-nowrap shrink-0 ${
+                            isLight
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
+                          Terpenuhi
+                        </div>
+                      )}
+
+                      {/* Persentase di Atas Bar Bagian Ujung Kanan */}
+                      <div
+                        className={`ml-auto inline-flex items-center px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border font-mono tabular-nums font-black whitespace-nowrap shrink-0 ${
+                          savingsProgress.isCompleted
+                            ? isLight
+                              ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                              : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            : savingsProgress.percent > 0
+                            ? isLight
+                              ? 'bg-cyan-50 border-cyan-200 text-cyan-900'
+                              : 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                            : isLight
+                            ? 'bg-slate-100 border-slate-200 text-slate-600'
+                            : 'bg-slate-800 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        <RollingNumber value={savingsProgress.percent} suffix="%" />
+                      </div>
+                    </div>
+
+                    <div
+                      className={`w-full h-2 rounded-full overflow-hidden ${cardTint.progressTrackClass}`}
+                      role="progressbar"
+                      aria-valuenow={savingsProgress.percent}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label={`Progres tabungan ${target.title}`}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          savingsProgress.isCompleted
+                            ? 'bg-emerald-500'
+                            : isLight
+                            ? 'bg-teal-600'
+                            : 'bg-teal-400'
+                        }`}
+                        style={{ width: `${savingsProgress.barPercent}%` }}
+                      />
+                    </div>
+
+                    {/* Di Bawah Statistik Bar: Status (Aktif / Nonaktif) & Aksi Finansial */}
+                    <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
+                      <span className={`inline-flex items-center gap-1.5 font-semibold ${meta.textClass}`}>
+                        <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{target.status}</span>
+                      </span>
+
+                      {onNavigateToFinance && (
+                        <button
+                          type="button"
+                          onClick={onNavigateToFinance}
+                          className={`inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer ${
+                            isLight
+                              ? 'text-teal-700 hover:text-teal-900'
+                              : 'text-teal-300 hover:text-teal-200'
+                          }`}
+                        >
+                          <span>Isi di Finansial</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`mt-3 pt-2.5 border-t flex items-center justify-between gap-2 text-[11px] ${cardTint.dividerClass}`}
+                  >
+                    <span className={`font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                      {target.category}
+                    </span>
+                    <span className={`inline-flex items-center gap-1.5 font-semibold ${meta.textClass}`}>
+                      <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{target.status}</span>
+                    </span>
+                  </div>
+                )}
+              </motion.article>
             );
           })}
         </div>
-      </div>
-
-      {/* Banner Aktivasi Notifikasi HP & Perangkat jika ada target dengan pengingat & izin belum aktif */}
-      {targets.some((t) => t.reminderMode && !t.completed) && notifPermission !== 'granted' && (
-        <div
-          className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-            isLight
-              ? 'bg-amber-50 border-amber-200 text-amber-950'
-              : 'bg-amber-500/10 border-amber-400/30 text-amber-100'
-          }`}
-        >
-          <div className="flex items-start sm:items-center gap-2.5">
-            <Bell className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${isLight ? 'text-amber-600' : 'text-amber-300'}`} />
-            <div className="text-xs leading-relaxed">
-              <span className="font-black block">Notifikasi HP &amp; Perangkat Belum Aktif</span>
-              <span className="opacity-85">
-                {notifPermission === 'denied'
-                  ? 'Izin notifikasi diblokir. Buka setelan browser / HP Anda dan izinkan notifikasi untuk situs ini.'
-                  : iosNeedsHomeScreen
-                    ? 'Untuk iPhone/iPad, ketuk Bagikan lalu "Tambahkan ke Layar Utama" agar notifikasi HP bisa muncul.'
-                    : 'Izinkan notifikasi agar pengingat target muncul langsung di layar HP atau perangkat Anda.'}
-              </span>
-            </div>
-          </div>
-          {notifPermission === 'default' && (
-            <button
-              type="button"
-              onClick={() => void handleEnableDeviceNotifications()}
-              disabled={isRequestingNotif}
-              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs shrink-0 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-center"
-            >
-              {isRequestingNotif ? 'Mengaktifkan...' : 'Aktifkan Notifikasi HP'}
-            </button>
-          )}
-        </div>
       )}
 
-      {/* Target Items List */}
-      <div className="space-y-3.5">
-        {filteredTargets.length === 0 ? (
-          <div
-            className={`p-8 text-center rounded-3xl border flex flex-col items-center justify-center gap-4 transition-all ${
-              isLight ? 'text-slate-600 bg-slate-50/80 border-slate-200' : 'text-white/60 bg-white/[0.02] border-white/10'
-            }`}
+      {/* Modal Tambah / Edit Target */}
+      <AnimatePresence>
+        {isModalOpen && (
+          <motion.div
+            key="target-modal-backdrop"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 overflow-y-auto will-change-[opacity]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="target-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closeModal();
+            }}
           >
-            <TargetIllustration theme={theme} className="w-28 h-28 sm:w-32 sm:h-32" />
-            <div className="max-w-md space-y-1">
-              <h4 className={`text-base font-black ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                Belum Ada Target di Kategori Ini
-              </h4>
-              <p className="text-xs font-medium">
-                Buat target baru untuk mulai melacak pencapaian dan progres mingguan Anda.
-              </p>
-            </div>
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.95 }}
-              onClick={() => setIsAdding(true)}
-              className={`px-5 py-2.5 rounded-xl ${
-                isLight ? 'bg-[#003B2F] hover:bg-[#002e24]' : 'bg-gradient-to-r from-teal-500 via-sky-500 to-indigo-500'
-              } text-white text-xs font-black flex items-center gap-2 shadow-md shadow-teal-500/25 transition-all cursor-pointer`}
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span>Tambah Target Baru</span>
-            </motion.button>
-          </div>
-        ) : (
-          <AnimatePresence mode="popLayout">
-            {filteredTargets.map((target) => (
-              <TargetCard
-                key={target.id}
-                target={target}
-                isLight={isLight}
-                todayIso={weekMeta.todayIso}
-                weekDays={weekMeta.weekDays}
-                isEndOfWeek={weekMeta.isEndOfWeek}
-                onToggleTarget={onToggleTarget}
-                onDeleteTarget={onDeleteTarget}
-                onToggleSubTask={onToggleSubTask}
-                onDeleteSubTask={onDeleteSubTask}
-              />
-            ))}
-          </AnimatePresence>
-        )}
-
-        {filteredTargets.length > 0 && (
-          <div className="pt-2 flex justify-center sm:justify-start">
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              onClick={() => setIsAdding(true)}
-              className={`px-4 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-xs ${
+            <motion.div
+              key="target-modal-dialog"
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.93, y: -8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? undefined
+                  : { opacity: 0, scale: 0.96, y: -5, transition: { duration: 0.13, ease: 'easeIn' } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+              className={`w-full max-w-lg rounded-2xl border p-5 sm:p-6 shadow-2xl space-y-5 my-auto max-h-[92vh] overflow-y-auto will-change-[transform,opacity] ${
+                !editingTargetId ? 'origin-top sm:origin-top-right' : 'origin-center'
+              } ${
                 isLight
-                  ? 'bg-white hover:bg-teal-50/60 border-slate-300 hover:border-teal-400 text-slate-800'
-                  : 'bg-white/5 hover:bg-white/10 border-white/10 hover:border-teal-500/40 text-white'
+                  ? 'bg-white border-slate-200 text-slate-900'
+                  : 'bg-[#111827] border-slate-700 text-white'
               }`}
             >
-              <Plus className="w-4 h-4 text-teal-400 stroke-[2.5]" />
-              <span>Tambah Target Baru</span>
-            </motion.button>
-          </div>
-        )}
-      </div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { scale: 0.78, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                    }
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center will-change-transform ${
+                      isLight ? 'bg-emerald-50 text-emerald-700' : 'bg-teal-500/15 text-teal-300'
+                    }`}
+                  >
+                    {isFinancialCategory ? <Coins className="w-5 h-5" /> : <Target className="w-5 h-5" />}
+                  </motion.div>
+                  <div>
+                    <h2 id="target-modal-title" className="text-base sm:text-lg font-bold">
+                      {editingTargetId ? 'Ubah Target' : 'Tambah Target Baru'}
+                    </h2>
+                  </div>
+                </div>
 
-      {/* Add Target Modal */}
-      {isAdding && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
-          <form
-            onSubmit={handleSubmit}
-            className={`w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl p-6 shadow-2xl space-y-4 border ${
-              isLight ? 'bg-white border-slate-200 text-slate-950' : 'bg-[#0e0e14] border-white/15 text-white'
-            }`}
-          >
-            <h3 className={`text-base font-black flex items-center gap-2 ${isLight ? 'text-slate-950' : 'text-white'}`}>
-              <Plus className={`w-5 h-5 ${isLight ? 'text-teal-600' : 'text-sky-400'}`} />
-              <span>Tambah Target Baru</span>
-            </h3>
-
-            <div>
-              <label className={`text-xs block mb-1 font-bold ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                Nama Target:
-              </label>
-              <input
-                type="text"
-                placeholder="cth: Selesaikan proyek laporan / Tabung dana darurat..."
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                className={`w-full text-xs p-2.5 rounded-xl outline-hidden transition-all font-semibold border ${
+              <button
+                type="button"
+                onClick={closeModal}
+                aria-label="Tutup modal"
+                className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                   isLight
-                    ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-500'
-                    : 'bg-white/5 border-white/15 text-white placeholder-white/30 focus:border-sky-400'
+                    ? 'hover:bg-slate-100 text-slate-500'
+                    : 'hover:bg-slate-800 text-slate-400'
                 }`}
-                autoFocus
-              />
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={`text-xs block mb-1 font-bold ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                  Kategori:
-                </label>
-                <select
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                  className={`w-full text-xs p-2.5 rounded-xl outline-hidden border font-semibold ${
+            <form onSubmit={handleSubmitForm} className="space-y-4">
+              {/* 1. Nama Target */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="target-name-input"
+                    className={`block text-xs font-bold uppercase tracking-wider ${
+                      isLight ? 'text-slate-700' : 'text-slate-300'
+                    }`}
+                  >
+                    {isFinancialCategory ? 'Nama Target Finansial' : 'Nama Target / Cita-Cita'}
+                  </label>
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      titleWordCount >= MAX_TARGET_TITLE_WORDS || formTitle.length >= MAX_TARGET_TITLE_CHARS
+                        ? 'text-amber-500'
+                        : isLight
+                        ? 'text-slate-500'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {titleWordCount}/{MAX_TARGET_TITLE_WORDS} kata · {formTitle.length}/{MAX_TARGET_TITLE_CHARS} huruf
+                  </span>
+                </div>
+                <input
+                  id="target-name-input"
+                  type="text"
+                  autoFocus
+                  maxLength={MAX_TARGET_TITLE_CHARS}
+                  value={formTitle}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const prevWords = countTitleWords(formTitle);
+                    const nextWordsArr = nextVal.trim().split(/\s+/).filter(Boolean);
+
+                    if (nextWordsArr.length > MAX_TARGET_TITLE_WORDS) {
+                      if (nextWordsArr.length <= prevWords) {
+                        setFormTitle(nextVal);
+                      } else {
+                        const limited = nextWordsArr
+                          .slice(0, MAX_TARGET_TITLE_WORDS)
+                          .join(' ')
+                          .slice(0, MAX_TARGET_TITLE_CHARS);
+                        setFormTitle(limited);
+                      }
+                    } else if (
+                      nextWordsArr.length === MAX_TARGET_TITLE_WORDS &&
+                      /\s$/.test(nextVal) &&
+                      nextVal.length > formTitle.length
+                    ) {
+                      setFormTitle(nextVal.trimEnd());
+                    } else {
+                      setFormTitle(nextVal);
+                    }
+
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder={
+                    isFinancialCategory
+                      ? 'Contoh: Dana darurat atau Laptop kerja'
+                      : 'Contoh: Lulus kuliah tepat waktu'
+                  }
+                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-sm font-medium outline-none transition-colors ${
                     isLight
-                      ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-teal-500'
-                      : 'bg-[#1a1a24] border-white/15 text-white focus:border-sky-400'
+                      ? 'bg-slate-50 focus:bg-white border-slate-300 focus:border-emerald-600 text-slate-900 placeholder:text-slate-400'
+                      : 'bg-slate-900 border-slate-700 focus:border-teal-400 text-white placeholder:text-slate-500'
                   }`}
-                >
-                  <option value="Produktif">Produktif</option>
-                  <option value="Kesehatan">Kesehatan</option>
-                  <option value="Keuangan">Keuangan</option>
-                  <option value="Konsistensi">Konsistensi</option>
-                  <option value="Pengembangan">Pengembangan</option>
-                </select>
+                />
               </div>
 
-              <div>
-                <label className={`text-xs block mb-1 font-bold ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                  Rentang Batas Waktu:
-                </label>
-                <select
-                  value={newPeriod}
-                  onChange={(e) => handlePeriodChange(e.target.value as TargetPeriod)}
-                  className={`w-full text-xs p-2.5 rounded-xl outline-hidden border font-semibold ${
-                    isLight
-                      ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-teal-500'
-                      : 'bg-[#1a1a24] border-white/15 text-white focus:border-sky-400'
+              {/* 2. Kategori */}
+              <div className="space-y-2">
+                <span
+                  className={`block text-xs font-bold uppercase tracking-wider ${
+                    isLight ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  <option value="daily">Hitungan Hari</option>
-                  <option value="weekly">Mingguan (1–3 Mgg)</option>
-                  <option value="monthly">Bulanan</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Batas Hari Tertentu & Durasi */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className={`text-xs font-bold ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-                  {newPeriod === 'daily'
-                    ? 'Batas Berapa Hari:'
-                    : newPeriod === 'weekly'
-                      ? 'Batas Minggu (Maks 3 Minggu):'
-                      : 'Batas Berapa Bulan:'}
-                </label>
-                <span className={`text-[11px] font-bold ${isLight ? 'text-teal-700' : 'text-sky-300'}`}>
-                  Selesai: {formatDateIndoFull(newDeadlineDate)}
+                  Kategori
                 </span>
-              </div>
-
-              {newPeriod === 'weekly' ? (
-                <div className="grid grid-cols-3 gap-2">
-                  {[1, 2, 3].map((wk) => {
-                    const selected = newDuration === wk;
+                <div className="grid grid-cols-2 gap-2">
+                  {TARGET_GOAL_CATEGORIES.map((cat) => {
+                    const selected = formCategory === cat;
                     return (
                       <button
-                        key={wk}
+                        key={cat}
                         type="button"
-                        onClick={() => handleDurationChange(wk)}
-                        className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                        onClick={() => {
+                          setFormCategory(cat);
+                          if (formError) setFormError(null);
+                        }}
+                        aria-pressed={selected}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border flex items-center gap-2.5 text-left text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                           selected
                             ? isLight
-                              ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
-                              : 'bg-sky-500/25 border-sky-400 text-sky-200'
+                              ? 'bg-emerald-50 border-emerald-600 text-emerald-950'
+                              : 'bg-teal-500/15 border-teal-400 text-teal-200'
                             : isLight
-                              ? 'bg-slate-50 border-slate-200 text-slate-700 hover:border-teal-400'
-                              : 'bg-white/5 border-white/15 text-white/70 hover:border-sky-400/50'
+                              ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700/80 text-slate-300'
                         }`}
                       >
-                        {wk} Minggu
+                        <TargetCategoryIllustration category={cat} theme={theme} className="w-7 h-7" />
+                        <span className="truncate">{cat}</span>
                       </button>
                     );
                   })}
                 </div>
-              ) : (
-                <div className="flex items-center gap-2.5">
-                  <input
-                    type="number"
-                    min={1}
-                    max={newPeriod === 'monthly' ? 12 : 30}
-                    value={newDuration}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      const maxVal = newPeriod === 'monthly' ? 12 : 30;
-                      handleDurationChange(Number.isNaN(val) ? 1 : Math.max(1, Math.min(maxVal, val)));
-                    }}
-                    className={`w-24 text-xs p-2.5 rounded-xl outline-hidden border font-mono tabular-nums font-bold ${
-                      isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-teal-500'
-                        : 'bg-[#1a1a24] border-white/15 text-white focus:border-sky-400'
-                    }`}
-                  />
-                  <span className={`text-xs font-bold ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
-                    {newPeriod === 'monthly' ? 'Bulan' : 'Hari'}
-                  </span>
-                </div>
-              )}
-
-              <div>
-                <label className={`text-[11px] block mb-1 font-bold ${isLight ? 'text-slate-600' : 'text-white/55'}`}>
-                  Atau Pilih Tanggal Batas Hari Tertentu:
-                </label>
-                <div className="relative flex items-center">
-                  <Calendar
-                    className={`w-4 h-4 absolute left-3 pointer-events-none ${
-                      isLight ? 'text-slate-500' : 'text-white/45'
-                    }`}
-                  />
-                  <input
-                    type="date"
-                    min={weekMeta.todayIso}
-                    value={newDeadlineDate}
-                    onChange={(e) => handleDeadlineDateChange(e.target.value)}
-                    className={`w-full text-xs pl-9 pr-3 py-2.5 rounded-xl outline-hidden border font-semibold ${
-                      isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-teal-500'
-                        : 'bg-[#1a1a24] border-white/15 text-white focus:border-sky-400'
-                    }`}
-                  />
-                </div>
               </div>
-            </div>
 
-            {/* Pengingat Target */}
-            <div
-              className={`pt-3 border-t space-y-2.5 ${
-                isLight ? 'border-slate-200' : 'border-white/10'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className={`text-xs flex items-center gap-1.5 font-bold ${isLight ? 'text-slate-700' : 'text-white/70'}`}>
-                  <Bell className={`w-3.5 h-3.5 ${isLight ? 'text-teal-600' : 'text-sky-400'}`} />
-                  <span>Apakah butuh diingatkan setiap hari?</span>
-                </label>
-
-                {notifPermission === 'granted' ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleTestDeviceNotif()}
-                    disabled={isRequestingNotif}
-                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
-                      isLight
-                        ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
-                        : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/30 text-emerald-300'
+              {/* 2B. Nominal Target Dana (otomatis muncul saat memilih kategori Finansial) */}
+              {isFinancialCategory && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="target-amount-input"
+                    className={`block text-xs font-bold uppercase tracking-wider ${
+                      isLight ? 'text-slate-700' : 'text-slate-300'
                     }`}
                   >
-                    {isRequestingNotif ? 'Mengirim...' : 'Tes Notifikasi HP'}
-                  </button>
-                ) : notifPermission === 'default' ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleEnableDeviceNotifications()}
-                    disabled={isRequestingNotif}
-                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
-                      isLight
-                        ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
-                        : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/35 text-amber-200'
-                    }`}
-                  >
-                    {isRequestingNotif ? 'Meminta Izin...' : 'Aktifkan Notifikasi HP'}
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSelectReminderMode('daily')}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center ${
-                    newReminderMode === 'daily'
-                      ? isLight
-                        ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
-                        : 'bg-sky-500/25 border-sky-400 text-sky-200'
-                      : isLight
-                        ? 'bg-slate-50 border-slate-200 text-slate-700 hover:border-teal-400'
-                        : 'bg-white/5 border-white/15 text-white/70 hover:border-sky-400/50'
-                  }`}
-                >
-                  Ya, Setiap Hari
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectReminderMode('deadline_only')}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center ${
-                    newReminderMode === 'deadline_only'
-                      ? isLight
-                        ? 'bg-teal-600 border-teal-600 text-white shadow-xs'
-                        : 'bg-sky-500/25 border-sky-400 text-sky-200'
-                      : isLight
-                        ? 'bg-slate-50 border-slate-200 text-slate-700 hover:border-teal-400'
-                        : 'bg-white/5 border-white/15 text-white/70 hover:border-sky-400/50'
-                  }`}
-                >
-                  Tidak (Saat Selesai)
-                </button>
-              </div>
-
-              {newReminderMode === 'daily' ? (
-                <div
-                  className={`p-3 rounded-xl border space-y-2 ${
-                    isLight ? 'bg-teal-50/70 border-teal-200' : 'bg-sky-500/10 border-sky-400/25'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <label
-                      htmlFor="target-reminder-time"
-                      className={`text-xs font-bold flex items-center gap-1.5 ${
-                        isLight ? 'text-teal-900' : 'text-sky-200'
+                    Nominal Target ({currencySymbol})
+                  </label>
+                  <div className="relative">
+                    <span
+                      className={`absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-mono font-bold ${
+                        isLight ? 'text-slate-500' : 'text-slate-400'
                       }`}
                     >
-                      <Clock className="w-3.5 h-3.5 shrink-0" />
-                      <span>Pilih Jam Pengingat:</span>
-                    </label>
+                      {currencySymbol}
+                    </span>
                     <input
-                      id="target-reminder-time"
-                      type="time"
-                      value={newReminderTime}
-                      onChange={(e) => setNewReminderTime(e.target.value)}
-                      className={`text-xs px-2.5 py-1.5 rounded-lg outline-hidden border font-mono tabular-nums font-bold ${
+                      id="target-amount-input"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      step="any"
+                      value={formTargetAmount}
+                      onChange={(e) => {
+                        setFormTargetAmount(e.target.value);
+                        if (formError) setFormError(null);
+                      }}
+                      placeholder="10000000"
+                      className={`w-full min-h-[44px] pl-11 pr-3.5 py-2.5 rounded-xl border text-sm font-mono font-bold tabular-nums outline-none transition-colors ${
                         isLight
-                          ? 'bg-white border-teal-300 text-slate-950 focus:border-teal-500'
-                          : 'bg-[#1a1a24] border-sky-400/40 text-white focus:border-sky-300'
+                          ? 'bg-slate-50 focus:bg-white border-slate-300 focus:border-emerald-600 text-slate-900 placeholder:text-slate-400'
+                          : 'bg-slate-900 border-slate-700 focus:border-teal-400 text-white placeholder:text-slate-500'
                       }`}
                     />
                   </div>
-                  <p className={`text-[11px] leading-snug ${isLight ? 'text-teal-800/80' : 'text-sky-200/75'}`}>
-                    Notifikasi HP &amp; perangkat akan muncul setiap hari pukul{' '}
-                    <span className="font-bold">{newReminderTime}</span> hingga batas target tiba.
-                  </p>
+                  {editingTarget && editingTarget.targetType === 'savings' && (
+                    <div className="flex items-center justify-end gap-2 text-[11px]">
+                      <span className={`font-mono tabular-nums font-semibold ${isLight ? 'text-emerald-700' : 'text-teal-300'}`}>
+                        Terkumpul: {formatCurrency(editingTarget.savedAmount ?? 0, currencySymbol)}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div
-                  className={`p-3 rounded-xl border text-[11px] leading-snug ${
-                    isLight
-                      ? 'bg-slate-50 border-slate-200 text-slate-600'
-                      : 'bg-white/[0.04] border-white/10 text-white/65'
+              )}
+
+              {/* 2C. Tenggat Waktu Pencapaian */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="target-deadline-input"
+                    className={`block text-xs font-bold uppercase tracking-wider ${
+                      isLight ? 'text-slate-700' : 'text-slate-300'
+                    }`}
+                  >
+                    Tenggat Waktu Pencapaian
+                  </label>
+                  <span
+                    className={`text-[11px] font-medium ${
+                      isLight ? 'text-slate-500' : 'text-slate-400'
+                    }`}
+                  >
+                    Opsional
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Calendar
+                      className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                        isLight ? 'text-slate-500' : 'text-slate-400'
+                      }`}
+                    />
+                    <input
+                      id="target-deadline-input"
+                      type="date"
+                      value={formDeadlineDate}
+                      onChange={(e) => setFormDeadlineDate(e.target.value)}
+                      className={`w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl border text-sm font-medium outline-none transition-colors ${
+                        isLight
+                          ? 'bg-slate-50 focus:bg-white border-slate-300 focus:border-emerald-600 text-slate-900'
+                          : 'bg-slate-900 border-slate-700 focus:border-teal-400 text-white [color-scheme:dark]'
+                      }`}
+                    />
+                  </div>
+                  {formDeadlineDate && (
+                    <button
+                      type="button"
+                      onClick={() => setFormDeadlineDate('')}
+                      aria-label="Hapus tenggat waktu"
+                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                        isLight
+                          ? 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
+                          : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+                {formDeadlinePreview && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      formDeadlinePreview.urgency === 'overdue'
+                        ? 'text-rose-500'
+                        : isLight
+                        ? 'text-emerald-700'
+                        : 'text-teal-300'
+                    }`}
+                  >
+                    Target tercapai paling lambat {formDeadlinePreview.formattedDate} ({formDeadlinePreview.countdownLabel})
+                  </p>
+                )}
+              </div>
+
+              {formError && (
+                <p className="text-xs font-semibold text-rose-500">{formError}</p>
+              )}
+
+              {/* 3. Status */}
+              <div className="space-y-2">
+                <span
+                  className={`block text-xs font-bold uppercase tracking-wider ${
+                    isLight ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  Notifikasi HP &amp; perangkat hanya akan muncul ketika hari batas target selesai tiba pada{' '}
-                  <span className="font-bold">{formatDateIndoFull(newDeadlineDate)}</span>.
+                  Status
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {TARGET_GOAL_STATUSES.map((st) => {
+                    const stMeta = getStatusMeta(st, isLight);
+                    const StIcon = stMeta.icon;
+                    const selected = formStatus === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setFormStatus(st)}
+                        aria-pressed={selected}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border flex items-center gap-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                          selected
+                            ? stMeta.activeSegmentClass
+                            : isLight
+                              ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700/80 text-slate-300'
+                        }`}
+                      >
+                        <StIcon className="w-4 h-4 shrink-0" />
+                        <span>{st}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
 
-              {notifPermission === 'denied' && (
-                <p className={`text-[11px] font-semibold ${isLight ? 'text-rose-600' : 'text-rose-400'}`}>
-                  Izin notifikasi diblokir peramban. Buka Setelan Situs pada HP/browser Anda lalu ubah Notifikasi ke Izinkan.
-                </p>
-              )}
-
-              {iosNeedsHomeScreen && notifPermission !== 'granted' && (
-                <p className={`text-[11px] font-semibold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                  Pengguna iPhone/iPad: ketuk Bagikan → Tambahkan ke Layar Utama agar notifikasi perangkat dapat tampil.
-                </p>
-              )}
-
-              {notifFeedback && (
-                <p className={`text-[11px] font-bold ${isLight ? 'text-teal-700' : 'text-emerald-300'}`}>
-                  {notifFeedback}
-                </p>
-              )}
-            </div>
-
-            <div className={`flex justify-end gap-2 pt-2 border-t ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-              <button
-                type="button"
-                onClick={() => setIsAdding(false)}
-                className={`text-xs px-4 py-2 rounded-xl transition-colors cursor-pointer font-bold ${
-                  isLight ? 'text-slate-600 hover:text-slate-950' : 'text-white/60 hover:text-white'
-                }`}
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className={`text-xs px-5 py-2.5 ${
-                  isLight
-                    ? 'bg-[#003B2F] hover:bg-[#002e24]'
-                    : 'bg-gradient-to-r from-indigo-500 via-sky-500 to-teal-500 hover:from-indigo-600 hover:via-sky-600 hover:to-teal-600'
-                } text-white rounded-xl font-bold shadow-md transition-all cursor-pointer`}
-              >
-                Simpan Target
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              {/* Footer Modal */}
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                  }`}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={!canSubmitTarget}
+                  className={`min-h-[44px] px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    isLight
+                      ? 'bg-[#003B2F] hover:bg-[#025040] text-white'
+                      : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+                  }`}
+                >
+                  {editingTargetId ? 'Simpan Perubahan' : 'Simpan Target'}
+                </button>
+              </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

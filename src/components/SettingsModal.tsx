@@ -10,12 +10,19 @@ import { MONTH_NAMES_ID, getDaysInMonth, getYearOptions } from '../utils/dateUti
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { User as SupabaseUser } from '@supabase/supabase-js';
 import { SecurityAuditModal } from './SecurityAuditModal';
+import { BlockedNotificationGuideModal } from './BlockedNotificationGuideModal';
 import { 
   getNotificationPermissionStatus, 
   requestNotificationPermission, 
+  isWebNotificationSupported,
   getNotificationSettings, 
   saveNotificationSettings, 
   sendTestNotification,
+  getActiveWebPushStatus,
+  subscribeToWebPush,
+  sendServerPushTestNotification,
+  setDismissedPermissionPrompt,
+  NOTIFICATION_BLOCKED_GUIDE_MESSAGE,
   DeviceNotificationSettings 
 } from '../utils/notifications';
 
@@ -79,7 +86,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [notifSettings, setNotifSettings] = useState<DeviceNotificationSettings>(getNotificationSettings());
   const [permissionStatus, setPermissionStatus] = useState(getNotificationPermissionStatus());
   const [isTestingNotif, setIsTestingNotif] = useState(false);
+  const [isTestingServerPush, setIsTestingServerPush] = useState(false);
+  const [isRequestingDevicePerm, setIsRequestingDevicePerm] = useState(false);
+  const [showBlockedNotifModal, setShowBlockedNotifModal] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    setPermissionStatus(getNotificationPermissionStatus());
+    setNotifSettings(getNotificationSettings());
+    void getActiveWebPushStatus().then((st) => setPushSubscribed(st.subscribed));
+  }, [isOpen]);
 
   const isHabitNotifActive = notifSettings.enabled && notifSettings.habitReminders === true;
 
@@ -99,15 +117,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleRequestPermission = async () => {
-    const res = await requestNotificationPermission();
-    setPermissionStatus(getNotificationPermissionStatus());
-    setNotifSettings(getNotificationSettings());
-    if (res === 'granted') {
-      setNotifFeedback('Izin notifikasi perangkat berhasil diaktifkan.');
-      setTimeout(() => setNotifFeedback(null), 3000);
-    } else if (res === 'denied') {
-      setNotifFeedback('Izin notifikasi ditolak browser. Buka setelan situs peramban Anda.');
-      setTimeout(() => setNotifFeedback(null), 4000);
+    if (isRequestingDevicePerm) return;
+    if (!isWebNotificationSupported()) {
+      setNotifFeedback('Browser atau perangkat ini belum mendukung Web Notification.');
+      setTimeout(() => setNotifFeedback(null), 4500);
+      return;
+    }
+
+    const currentPerm = getNotificationPermissionStatus();
+    if (currentPerm === 'denied') {
+      setPermissionStatus('denied');
+      setNotifFeedback(NOTIFICATION_BLOCKED_GUIDE_MESSAGE);
+      setShowBlockedNotifModal(true);
+      return;
+    }
+
+    setIsRequestingDevicePerm(true);
+    setNotifFeedback(null);
+    try {
+      const res = await Notification.requestPermission().catch(() =>
+        getNotificationPermissionStatus()
+      );
+      const latestPerm = getNotificationPermissionStatus();
+      setPermissionStatus(latestPerm);
+
+      if (res === 'granted' || latestPerm === 'granted') {
+        const current = getNotificationSettings();
+        const saved = saveNotificationSettings({
+          ...current,
+          enabled: true,
+          calendarReminders: true,
+          agendaReminders: true,
+          agendaPreCutoffReminder: true,
+        });
+        setNotifSettings(saved);
+        setDismissedPermissionPrompt(false);
+
+        const pushRes = await subscribeToWebPush({ requestPermission: false });
+        if (userProfile.reminderEnabled !== true || userProfile.notificationPermission !== 'granted') {
+          onUpdateProfile({
+            ...userProfile,
+            reminderEnabled: true,
+            notificationPermission: 'granted',
+          });
+        }
+        const st = await getActiveWebPushStatus();
+        setPushSubscribed(st.subscribed);
+        setNotifFeedback(
+          pushRes.ok
+            ? pushRes.action === 'updated'
+              ? 'Langganan notifikasi perangkat berhasil diperbarui tanpa duplikasi data.'
+              : 'Izin notifikasi perangkat disetujui & perangkat berhasil didaftarkan.'
+            : `Izin notifikasi perangkat aktif! ${pushRes.message || ''}`.trim()
+        );
+        setTimeout(() => setNotifFeedback(null), 4000);
+      } else if (res === 'denied' || latestPerm === 'denied') {
+        setNotifFeedback(NOTIFICATION_BLOCKED_GUIDE_MESSAGE);
+        setShowBlockedNotifModal(true);
+      } else {
+        setNotifFeedback(
+          'Permintaan izin ditutup. Klik "Izin Notifikasi Perangkat" lagi kapan saja.'
+        );
+        setTimeout(() => setNotifFeedback(null), 4000);
+      }
+    } catch {
+      const latestPerm = getNotificationPermissionStatus();
+      setPermissionStatus(latestPerm);
+      if (latestPerm === 'denied') {
+        setNotifFeedback(NOTIFICATION_BLOCKED_GUIDE_MESSAGE);
+        setShowBlockedNotifModal(true);
+      }
+    } finally {
+      setIsRequestingDevicePerm(false);
     }
   };
 
@@ -131,6 +212,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setIsTestingNotif(false);
       setTimeout(() => setNotifFeedback(null), 4000);
+    }
+  };
+
+  const handleTestServerPush = async () => {
+    setIsTestingServerPush(true);
+    setNotifFeedback(null);
+    try {
+      const res = await sendServerPushTestNotification();
+      setPermissionStatus(getNotificationPermissionStatus());
+      const st = await getActiveWebPushStatus();
+      setPushSubscribed(st.subscribed);
+      setNotifFeedback(res.message);
+    } catch (err: any) {
+      setNotifFeedback(err?.message || 'Gagal memeriksa status Push VAPID di server.');
+    } finally {
+      setIsTestingServerPush(false);
+      setTimeout(() => setNotifFeedback(null), 6000);
     }
   };
 
@@ -380,28 +478,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
 
-            {/* Prompt izin jika belum aktif */}
-            {permissionStatus !== 'granted' && (
-              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div>
-                  <p className="font-semibold text-white">Izin Perangkat Diperlukan</p>
-                  <p className="text-[11px] text-white/70">
-                    {permissionStatus === 'denied'
-                      ? 'Buka izin notifikasi peramban Anda.'
-                      : 'Aktifkan izin notifikasi perangkat Anda.'}
-                  </p>
-                </div>
-                {permissionStatus !== 'denied' && (
-                  <button
-                    type="button"
-                    onClick={handleRequestPermission}
-                    className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs shrink-0 transition-colors cursor-pointer"
-                  >
-                    Izinkan Sekarang
-                  </button>
-                )}
+            {/* Akses cepat izin notifikasi perangkat & Push VAPID */}
+            <div
+              className={`p-3 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                permissionStatus === 'granted'
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : permissionStatus === 'denied'
+                  ? 'bg-rose-500/10 border-rose-500/25 text-rose-200'
+                  : 'bg-amber-500/10 border-amber-500/20 text-amber-200/90'
+              }`}
+            >
+              <div>
+                <p className="font-semibold text-white">
+                  {permissionStatus === 'granted'
+                    ? 'Izin Perangkat Aktif'
+                    : 'Izin Perangkat Diperlukan'}
+                </p>
+                <p className="text-[11px] text-white/75">
+                  {permissionStatus === 'granted'
+                    ? pushSubscribed
+                      ? 'Notifikasi perangkat & Push VAPID aktif.'
+                      : 'Izin browser aktif. Klik tombol untuk mendaftarkan Push VAPID.'
+                    : permissionStatus === 'denied'
+                    ? NOTIFICATION_BLOCKED_GUIDE_MESSAGE
+                    : 'Aktifkan izin notifikasi perangkat Anda dan daftarkan Push VAPID.'}
+                </p>
               </div>
-            )}
+              <button
+                type="button"
+                disabled={isRequestingDevicePerm}
+                onClick={handleRequestPermission}
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs shrink-0 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                  permissionStatus === 'granted'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                }`}
+              >
+                {isRequestingDevicePerm ? 'Memproses...' : 'Izin Notifikasi Perangkat'}
+              </button>
+            </div>
 
             {/* SATU SAKELAR TUNGGAL RESMI */}
             <div className="flex items-center justify-between gap-3 py-2.5 border-b border-white/5">
@@ -431,22 +546,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
-            {/* Tombol Uji Notifikasi & Feedback */}
-            <div className="pt-2 flex items-center justify-between gap-2.5">
-              <div className="text-[11px]">
-                {notifFeedback && (
-                  <span className="text-teal-300 font-semibold">{notifFeedback}</span>
-                )}
+            {/* Tombol Uji Notifikasi & Push Background VAPID */}
+            <div className="pt-2 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between text-[11px] text-white/60">
+                <span>Push Background (VAPID)</span>
+                <span className={pushSubscribed ? 'text-emerald-300 font-bold' : 'text-amber-300 font-semibold'}>
+                  {pushSubscribed ? 'Terdaftar' : 'Belum Berlangganan'}
+                </span>
               </div>
 
-              <button
-                type="button"
-                onClick={handleTestDeviceNotification}
-                disabled={isTestingNotif}
-                className="w-full sm:w-auto px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 active:scale-98 text-white font-semibold text-xs border border-white/15 transition-all cursor-pointer whitespace-nowrap"
-              >
-                {isTestingNotif ? 'Mengirim Uji Coba...' : 'Uji Notifikasi Perangkat'}
-              </button>
+              {notifFeedback && (
+                <span className="text-[11px] text-teal-300 font-semibold">{notifFeedback}</span>
+              )}
+
+              <div className="flex flex-col sm:flex-row items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleTestDeviceNotification}
+                  disabled={isTestingNotif}
+                  className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 active:scale-98 text-white font-semibold text-xs border border-white/15 transition-all cursor-pointer whitespace-nowrap"
+                >
+                  {isTestingNotif ? 'Mengirim Uji Coba...' : 'Uji Notifikasi Perangkat'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestServerPush}
+                  disabled={isTestingServerPush}
+                  className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  {isTestingServerPush ? 'Memeriksa Push...' : 'Cek Push Server (Dalam App)'}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -526,6 +656,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         isSupabaseConfigured={isSupabaseConfigured}
         userEmail={currentUser?.email}
         userName={userProfile.name}
+      />
+
+      <BlockedNotificationGuideModal
+        isOpen={showBlockedNotifModal}
+        onClose={() => setShowBlockedNotifModal(false)}
+        theme={theme}
       />
     </div>
   );

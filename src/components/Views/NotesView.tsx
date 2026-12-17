@@ -1,25 +1,48 @@
-import React, { useState, useMemo } from 'react';
-import { QuickNote, UserProfile } from '../../types';
-import { 
-  StickyNote, 
-  Plus, 
-  Calendar, 
-  Clock, 
-  Search, 
-  Copy, 
-  Check, 
-  Trash2, 
-  Tag, 
-  FileText,
-  Filter,
-  Layers,
-  Mic
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { NoteFontFamily, NoteFontSize, QuickNote, RichNoteSegment, UserProfile } from '../../types';
+import {
+  StickyNote,
+  Plus,
+  Calendar,
+  Clock,
+  Search,
+  Copy,
+  Check,
+  Trash2,
+  Tag,
+  Mic,
+  X,
+  Pencil,
+  Feather,
+  ArrowLeft,
+  Bold,
+  Italic,
+  Underline,
+  Type,
+  Palette,
+  ChevronDown,
+  MoreVertical,
 } from 'lucide-react';
 import { triggerConfetti } from '../../utils/confetti';
 import { getRealToday, MONTH_NAMES_ID } from '../../utils/dateUtils';
 import { VoiceNoteRecorderModal } from '../VoiceNoteRecorderModal';
 import { VoiceNotePlayer } from '../VoiceNotePlayer';
 import { primeMicrophoneStream } from '../../utils/voiceRecorder';
+import { HeaderCurveOverlay, UnifiedPageHeader } from '../HeaderCurveOverlay';
+import {
+  NOTE_FONT_FAMILIES,
+  NOTE_FONT_SIZES,
+  NOTE_INK_COLORS,
+  NoteInkColorId,
+  getFontFamilyClass,
+  getFontSizeClass,
+  getInkColorHex,
+  normalizeFontSize,
+  parseEditorDomToRichLines,
+  populateEditorFromNote,
+  resolveInkColorId,
+} from '../../utils/richNoteFormat';
 
 interface NotesViewProps {
   notes: QuickNote[];
@@ -37,30 +60,197 @@ const CATEGORY_TAGS = [
   'Ide Kreatif',
   'Pribadi',
   'Belajar',
-  'Penting'
+  'Penting',
 ];
+
+interface PaperCategoryTheme {
+  accentBar: string;
+  lightCard: string;
+  darkCard: string;
+  lightBadge: string;
+  darkBadge: string;
+  lightCorner: string;
+  darkCorner: string;
+}
+
+const CATEGORY_PAPER_STYLES: Record<string, PaperCategoryTheme> = {
+  Umum: {
+    accentBar: 'bg-teal-500',
+    lightCard: 'bg-[#E9FAF5] border-[#BBE9DB] hover:border-[#8FDAC4]',
+    darkCard: 'bg-[#10222E] border-teal-500/25 hover:border-teal-400/50',
+    lightBadge: 'bg-white/75 text-teal-900 border-teal-200/80',
+    darkBadge: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+    lightCorner: 'from-teal-50/60',
+    darkCorner: 'from-teal-500/10',
+  },
+  Refleksi: {
+    accentBar: 'bg-indigo-500',
+    lightCard: 'bg-[#EEF1FF] border-[#CCD4FB] hover:border-[#ABB7FA]',
+    darkCard: 'bg-[#151C36] border-indigo-500/25 hover:border-indigo-400/50',
+    lightBadge: 'bg-white/75 text-indigo-900 border-indigo-200/80',
+    darkBadge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+    lightCorner: 'from-indigo-50/60',
+    darkCorner: 'from-indigo-500/10',
+  },
+  Pekerjaan: {
+    accentBar: 'bg-sky-500',
+    lightCard: 'bg-[#E6F4FE] border-[#BCDEF9] hover:border-[#8ECAFA]',
+    darkCard: 'bg-[#112036] border-sky-500/25 hover:border-sky-400/50',
+    lightBadge: 'bg-white/75 text-sky-900 border-sky-200/80',
+    darkBadge: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+    lightCorner: 'from-sky-50/60',
+    darkCorner: 'from-sky-500/10',
+  },
+  'Ide Kreatif': {
+    accentBar: 'bg-amber-500',
+    lightCard: 'bg-[#FEF7DE] border-[#F6E19E] hover:border-[#ECCD6C]',
+    darkCard: 'bg-[#211E17] border-amber-500/25 hover:border-amber-400/50',
+    lightBadge: 'bg-white/75 text-amber-900 border-amber-200/80',
+    darkBadge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    lightCorner: 'from-amber-50/60',
+    darkCorner: 'from-amber-500/10',
+  },
+  Pribadi: {
+    accentBar: 'bg-rose-400',
+    lightCard: 'bg-[#FFEBF0] border-[#F8C7D3] hover:border-[#F2A4B7]',
+    darkCard: 'bg-[#231628] border-rose-500/25 hover:border-rose-400/50',
+    lightBadge: 'bg-white/75 text-rose-900 border-rose-200/80',
+    darkBadge: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    lightCorner: 'from-rose-50/60',
+    darkCorner: 'from-rose-500/10',
+  },
+  Belajar: {
+    accentBar: 'bg-emerald-500',
+    lightCard: 'bg-[#E8FAEE] border-[#BAE8CD] hover:border-[#8FDCAF]',
+    darkCard: 'bg-[#102424] border-emerald-500/25 hover:border-emerald-400/50',
+    lightBadge: 'bg-white/75 text-emerald-900 border-emerald-200/80',
+    darkBadge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+    lightCorner: 'from-emerald-50/60',
+    darkCorner: 'from-emerald-500/10',
+  },
+  Penting: {
+    accentBar: 'bg-red-500',
+    lightCard: 'bg-[#FFECEB] border-[#F8C5C2] hover:border-[#F3A09B]',
+    darkCard: 'bg-[#251622] border-red-500/25 hover:border-red-400/50',
+    lightBadge: 'bg-white/75 text-red-900 border-red-200/80',
+    darkBadge: 'bg-red-500/15 text-red-300 border-red-500/30',
+    lightCorner: 'from-red-50/60',
+    darkCorner: 'from-red-500/10',
+  },
+  Suara: {
+    accentBar: 'bg-emerald-500',
+    lightCard: 'bg-[#E8FAEE] border-[#BAE8CD] hover:border-[#8FDCAF]',
+    darkCard: 'bg-[#102424] border-emerald-500/25 hover:border-emerald-400/50',
+    lightBadge: 'bg-white/75 text-emerald-900 border-emerald-200/80',
+    darkBadge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+    lightCorner: 'from-emerald-50/60',
+    darkCorner: 'from-emerald-500/10',
+  },
+};
 
 export const NotesView: React.FC<NotesViewProps> = ({
   notes,
-  userProfile,
   onSaveNote,
   onDeleteNote,
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const sharedNoteTransition = useMemo(
+    () =>
+      prefersReducedMotion
+        ? { duration: 0 }
+        : {
+            layout: {
+              duration: 0.28,
+              ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+            },
+            opacity: { duration: 0.2, ease: 'easeOut' as const },
+          },
+    [prefersReducedMotion]
+  );
   const realToday = getRealToday();
   const todayDateISO = `${realToday.year}-${String(realToday.monthIndex + 1).padStart(2, '0')}-${String(realToday.day).padStart(2, '0')}`;
 
-  // Form states
+  // Blank Writing Page state
+  const [isEditorPageOpen, setIsEditorPageOpen] = useState(false);
+  const [editingNote, setEditingNote] = useState<QuickNote | null>(null);
   const [noteTitle, setNoteTitle] = useState('');
-  const [noteContent, setNoteContent] = useState('');
+  const [plainContent, setPlainContent] = useState('');
+  const [currentRichJson, setCurrentRichJson] = useState('');
+  const [initialEditorSnapshot, setInitialEditorSnapshot] = useState<{
+    title: string;
+    richJson: string;
+    tag: string;
+    fontFamily: NoteFontFamily;
+    fontSize: NoteFontSize;
+  } | null>(null);
   const [selectedTag, setSelectedTag] = useState<string>('Umum');
+  const [fontFamily, setFontFamily] = useState<NoteFontFamily>('sans');
+  const [fontSize, setFontSize] = useState<NoteFontSize>('16');
+  const [openToolbarMenu, setOpenToolbarMenu] = useState<'font' | 'size' | 'color' | null>(null);
 
-  // Filter & Search states
+  // Active selection format states
+  const [activeFormats, setActiveFormats] = useState<{
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    color: NoteInkColorId;
+  }>({
+    bold: false,
+    italic: false,
+    underline: false,
+    color: 'default',
+  });
+
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const pendingInitialNoteRef = useRef<QuickNote | null>(null);
+  const pendingAppendTranscriptRef = useRef<string | null>(null);
+
+  // Filter, Search & List Accordion / Menu states
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterTag, setFilterTag] = useState('Semua');
   const [sortOrder] = useState<'newest' | 'oldest'>('newest');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [readingNoteId, setReadingNoteId] = useState<string | null>(null);
+  const [openMenuNoteId, setOpenMenuNoteId] = useState<string | null>(null);
+  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!openMenuNoteId) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest(`[data-note-menu-id="${openMenuNoteId}"]`)) {
+        return;
+      }
+      setOpenMenuNoteId(null);
+      setConfirmDeleteId(null);
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuNoteId(null);
+        setConfirmDeleteId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [openMenuNoteId]);
+
+  useEffect(() => {
+    if (!readingNoteId || isEditorPageOpen) return;
+    const handleEscReader = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isVoiceModalOpen && !openMenuNoteId) {
+        setReadingNoteId(null);
+      }
+    };
+    window.addEventListener('keydown', handleEscReader);
+    return () => window.removeEventListener('keydown', handleEscReader);
+  }, [readingNoteId, isEditorPageOpen, isVoiceModalOpen, openMenuNoteId]);
 
   const REFLECTION_TEMPLATE = `✨ Catatan Syukur:
 - 
@@ -71,7 +261,127 @@ export const NotesView: React.FC<NotesViewProps> = ({
 💭 Perasaan Hari Ini:
 - `;
 
-  // Helper untuk format tanggal tampilan bahasa Indonesia
+  const refreshActiveFormats = useCallback(() => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const anchorNode = selection.anchorNode;
+    if (!anchorNode || !editorEl.contains(anchorNode)) return;
+
+    let bold = false;
+    let italic = false;
+    let underline = false;
+    try {
+      bold = document.queryCommandState('bold');
+      italic = document.queryCommandState('italic');
+      underline = document.queryCommandState('underline');
+    } catch {
+      // Ignore queryCommandState fallback
+    }
+
+    let color: NoteInkColorId = 'default';
+    let curr: Node | null = anchorNode;
+    while (curr && curr !== editorEl) {
+      if (curr.nodeType === Node.ELEMENT_NODE) {
+        const el = curr as HTMLElement;
+        const resolved = resolveInkColorId(
+          el.getAttribute('data-ink-color') || el.style?.color || el.getAttribute('color')
+        );
+        if (resolved) {
+          color = resolved;
+          break;
+        }
+      }
+      curr = curr.parentNode;
+    }
+
+    setActiveFormats({ bold, italic, underline, color });
+  }, []);
+
+  useEffect(() => {
+    if (!isEditorPageOpen) return;
+    const onSelectionChange = () => refreshActiveFormats();
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [isEditorPageOpen, refreshActiveFormats]);
+
+  useEffect(() => {
+    if (!isEditorPageOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isVoiceModalOpen) {
+        if (openToolbarMenu) {
+          setOpenToolbarMenu(null);
+          return;
+        }
+        setIsEditorPageOpen(false);
+        setEditingNote(null);
+      }
+    };
+    const onMouseDownOutside = (e: MouseEvent) => {
+      if (openToolbarMenu && toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setOpenToolbarMenu(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDownOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDownOutside);
+    };
+  }, [isEditorPageOpen, isVoiceModalOpen, openToolbarMenu]);
+
+  const editorInitializedRef = useRef(false);
+
+  // Populate editor safely once when entering the blank writing page
+  useEffect(() => {
+    if (!isEditorPageOpen) {
+      editorInitializedRef.current = false;
+      return;
+    }
+    if (!editorRef.current || editorInitializedRef.current) return;
+    editorInitializedRef.current = true;
+
+    const noteToLoad = pendingInitialNoteRef.current;
+    pendingInitialNoteRef.current = null;
+    populateEditorFromNote(editorRef.current, noteToLoad, isLight);
+
+    if (pendingAppendTranscriptRef.current) {
+      const transcript = pendingAppendTranscriptRef.current;
+      pendingAppendTranscriptRef.current = null;
+      const lines = transcript.split('\n');
+      lines.forEach((line) => {
+        const div = document.createElement('div');
+        div.textContent = line;
+        if (!line) div.appendChild(document.createElement('br'));
+        editorRef.current?.appendChild(div);
+      });
+    }
+
+    const { plainText, richLines } = parseEditorDomToRichLines(editorRef.current);
+    const serializedRich = JSON.stringify(richLines);
+    setPlainContent(plainText);
+    setCurrentRichJson(serializedRich);
+
+    if (noteToLoad) {
+      const noteWithNum = noteToLoad as QuickNote & { assignedNumber?: number };
+      const loadedTag =
+        noteToLoad.tags?.find((t) => CATEGORY_TAGS.includes(t) && t !== 'Semua') || 'Umum';
+      setInitialEditorSnapshot({
+        title: (noteToLoad.title || `Catatan ${noteWithNum.assignedNumber || 1}`).trim(),
+        richJson: serializedRich,
+        tag: loadedTag,
+        fontFamily: noteToLoad.fontFamily || 'sans',
+        fontSize: normalizeFontSize(noteToLoad.fontSize),
+      });
+    } else {
+      setInitialEditorSnapshot(null);
+      requestAnimationFrame(() => {
+        editorRef.current?.focus();
+      });
+    }
+  }, [isEditorPageOpen, isLight]);
+
   const formatDisplayDate = (dateStr?: string, timestamp?: number): string => {
     if (dateStr && dateStr.includes('-')) {
       const parts = dateStr.split('-');
@@ -93,9 +403,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return dateStr || 'Tanggal tidak disetel';
   };
 
-  // Hitung nomor urut catatan kronologis permanen (Catatan 1, Catatan 2, Catatan 3, dll.)
   const notesWithNumbers = useMemo(() => {
-    // Urutkan berdasarkan timestamp / pembuatan awal untuk memberi indeks Catatan 1, Catatan 2, dll.
     const sortedChronological = [...notes].sort((a, b) => {
       const timeA = a.timestamp || 0;
       const timeB = b.timestamp || 0;
@@ -113,28 +421,138 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }));
   }, [notes]);
 
-  // Filter dan sorting untuk daftar riwayat
   const filteredNotes = useMemo(() => {
     return notesWithNumbers
       .filter((n) => {
         const titleMatch = (n.title || '').toLowerCase().includes(searchQuery.toLowerCase());
         const textMatch = n.text.toLowerCase().includes(searchQuery.toLowerCase());
         const dateMatch = (n.date || n.createdAt || '').toLowerCase().includes(searchQuery.toLowerCase());
-        const tagMatch = filterTag === 'Semua' || (n.tags && n.tags.includes(filterTag));
         const numMatch = `catatan ${n.assignedNumber}`.includes(searchQuery.toLowerCase());
 
-        return (titleMatch || textMatch || dateMatch || numMatch) && tagMatch;
+        return titleMatch || textMatch || dateMatch || numMatch;
       })
       .sort((a, b) => {
         const timeA = a.timestamp || 0;
         const timeB = b.timestamp || 0;
         return sortOrder === 'newest' ? timeB - timeA : timeA - timeB;
       });
-  }, [notesWithNumbers, searchQuery, filterTag, sortOrder]);
+  }, [notesWithNumbers, searchQuery, sortOrder]);
 
-  const handleCreateNote = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!noteContent.trim()) return;
+  const openBlankNotePage = () => {
+    pendingInitialNoteRef.current = null;
+    pendingAppendTranscriptRef.current = null;
+    setEditingNote(null);
+    setInitialEditorSnapshot(null);
+    setCurrentRichJson('');
+    setNoteTitle('');
+    setPlainContent('');
+    setSelectedTag('Umum');
+    setFontFamily('sans');
+    setFontSize('16');
+    setOpenToolbarMenu(null);
+    setActiveFormats({ bold: false, italic: false, underline: false, color: 'default' });
+    setIsEditorPageOpen(true);
+  };
+
+  const openEditNotePage = (note: QuickNote & { assignedNumber?: number }) => {
+    pendingInitialNoteRef.current = note;
+    pendingAppendTranscriptRef.current = null;
+    setEditingNote(note);
+    setInitialEditorSnapshot(null);
+    setCurrentRichJson('');
+    setNoteTitle(note.title || `Catatan ${note.assignedNumber || 1}`);
+    setPlainContent(note.text || '');
+    const firstValidTag = note.tags?.find((t) => CATEGORY_TAGS.includes(t) && t !== 'Semua') || 'Umum';
+    setSelectedTag(firstValidTag);
+    setFontFamily(note.fontFamily || 'sans');
+    setFontSize(normalizeFontSize(note.fontSize));
+    setOpenToolbarMenu(null);
+    setActiveFormats({ bold: false, italic: false, underline: false, color: 'default' });
+    setIsEditorPageOpen(true);
+  };
+
+  const closeEditorPage = () => {
+    setOpenToolbarMenu(null);
+    setIsEditorPageOpen(false);
+    setEditingNote(null);
+    setInitialEditorSnapshot(null);
+    setCurrentRichJson('');
+  };
+
+  const syncEditorState = () => {
+    if (!editorRef.current) return;
+    const { plainText, richLines } = parseEditorDomToRichLines(editorRef.current);
+    setPlainContent(plainText);
+    setCurrentRichJson(JSON.stringify(richLines));
+    refreshActiveFormats();
+  };
+
+  const hasNoteChanges = useMemo(() => {
+    if (!editingNote || !initialEditorSnapshot) return true;
+    return (
+      noteTitle.trim() !== initialEditorSnapshot.title ||
+      currentRichJson !== initialEditorSnapshot.richJson ||
+      selectedTag !== initialEditorSnapshot.tag ||
+      fontFamily !== initialEditorSnapshot.fontFamily ||
+      fontSize !== initialEditorSnapshot.fontSize
+    );
+  }, [editingNote, initialEditorSnapshot, noteTitle, currentRichJson, selectedTag, fontFamily, fontSize]);
+
+  const canSaveNote = plainContent.trim().length > 0 && hasNoteChanges;
+
+  const execFormatCommand = (command: 'bold' | 'italic' | 'underline') => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    editorEl.focus();
+    try {
+      document.execCommand(command, false);
+    } catch {
+      // Ignore unsupported execCommand edge cases
+    }
+    syncEditorState();
+  };
+
+  const applyInkColor = (colorId: NoteInkColorId) => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    editorEl.focus();
+    const option = NOTE_INK_COLORS.find((c) => c.id === colorId) || NOTE_INK_COLORS[0];
+    const targetHex = isLight ? option.lightHex : option.darkHex;
+
+    try {
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand('foreColor', false, targetHex);
+    } catch {
+      // Ignore fallback
+    }
+
+    setActiveFormats((prev) => ({ ...prev, color: colorId }));
+    syncEditorState();
+  };
+
+  const handleSaveEditorNote = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!canSaveNote) return;
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+
+    const { plainText, richLines } = parseEditorDomToRichLines(editorEl);
+    if (!plainText.trim()) return;
+
+    if (editingNote) {
+      const updatedNote: QuickNote = {
+        ...editingNote,
+        title: noteTitle.trim() || editingNote.title || 'Catatan',
+        text: plainText.trim(),
+        richContent: richLines,
+        fontFamily,
+        fontSize,
+        tags: editingNote.isVoiceNote ? ['Suara', selectedTag] : [selectedTag],
+      };
+      onSaveNote(updatedNote);
+      closeEditorPage();
+      return;
+    }
 
     const now = Date.now();
     const realDate = getRealToday();
@@ -142,13 +560,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const formattedDate = formatDisplayDate(autoDateISO, now);
     const timeStr = new Date(now).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
     const nextNumber = notes.length + 1;
-
     const finalTitle = noteTitle.trim() || `Catatan ${nextNumber}`;
 
     const newNote: QuickNote = {
       id: `note-${now}`,
       title: finalTitle,
-      text: noteContent.trim(),
+      text: plainText.trim(),
+      richContent: richLines,
+      fontFamily,
+      fontSize,
       createdAt: `${formattedDate}, ${timeStr}`,
       date: autoDateISO,
       timestamp: now,
@@ -158,8 +578,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
     onSaveNote(newNote);
     setNoteTitle('');
-    setNoteContent('');
+    setPlainContent('');
     setSelectedTag('Umum');
+    closeEditorPage();
 
     triggerConfetti({
       particleCount: 25,
@@ -177,22 +598,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleCategoryChange = (newTag: string) => {
     setSelectedTag(newTag);
-    if (newTag === 'Refleksi') {
+    const editorEl = editorRef.current;
+    if (!editingNote && newTag === 'Refleksi') {
       if (!noteTitle.trim()) {
         setNoteTitle(`Refleksi Harian - ${formatDisplayDate(todayDateISO)}`);
       }
-      if (!noteContent.trim()) {
-        setNoteContent(REFLECTION_TEMPLATE);
+      if (editorEl && !plainContent.trim()) {
+        populateEditorFromNote(
+          editorEl,
+          { id: 'temp', text: REFLECTION_TEMPLATE, createdAt: '' },
+          isLight
+        );
+        syncEditorState();
       }
-    } else if (noteContent === REFLECTION_TEMPLATE) {
-      setNoteContent('');
+    } else if (!editingNote && plainContent.trim() === REFLECTION_TEMPLATE.trim()) {
+      if (editorEl) {
+        editorEl.replaceChildren();
+        syncEditorState();
+      }
       if (noteTitle.startsWith('Refleksi Harian - ')) {
         setNoteTitle('');
       }
     }
   };
-
-  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
 
   const handleSaveVoiceNoteDirectly = (result: { text: string; audioUrl?: string; duration: number }) => {
     const now = Date.now();
@@ -202,7 +630,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const timeStr = new Date(now).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
     const nextNumber = notes.length + 1;
 
-    // Bersihkan teks transkripsi untuk judul ringkas
     const cleanSnippet = result.text.replace(/\[.*?\]/g, '').trim().split(/\s+/).slice(0, 5).join(' ');
     const voiceTitle = cleanSnippet ? `🎙️ ${cleanSnippet}...` : `Catatan Suara ${nextNumber}`;
 
@@ -221,6 +648,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
 
     onSaveNote(newNote);
+    if (isEditorPageOpen) {
+      closeEditorPage();
+    }
 
     triggerConfetti({
       particleCount: 30,
@@ -231,404 +661,1097 @@ export const NotesView: React.FC<NotesViewProps> = ({
   };
 
   const handleApplyVoiceToForm = (transcript: string) => {
-    setNoteContent((prev) => (prev ? `${prev}\n${transcript}` : transcript));
+    if (isEditorPageOpen && editorRef.current) {
+      transcript.split('\n').forEach((line) => {
+        const div = document.createElement('div');
+        div.textContent = line;
+        if (!line) div.appendChild(document.createElement('br'));
+        editorRef.current?.appendChild(div);
+      });
+      syncEditorState();
+    } else {
+      pendingInitialNoteRef.current = null;
+      pendingAppendTranscriptRef.current = transcript;
+      setEditingNote(null);
+      setNoteTitle('');
+      setSelectedTag('Umum');
+      setFontFamily('sans');
+      setFontSize('16');
+      setIsEditorPageOpen(true);
+    }
   };
 
-  return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Header Utama Fitur Catatan */}
-      <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-2 border-b ${
-        isLight ? 'border-slate-200' : 'border-white/10'
-      }`}>
-        <div>
-          <div className="flex items-center gap-3">
-            <div className={`w-11 h-11 rounded-2xl flex items-center justify-center border shadow-lg ${
-              isLight
-                ? 'bg-teal-50 border-teal-200 text-teal-700 shadow-teal-500/5'
-                : 'bg-gradient-to-tr from-sky-500/25 via-indigo-500/20 to-teal-500/20 text-sky-400 border-sky-500/30 shadow-sky-500/10'
-            }`}>
-              <StickyNote className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className={`text-2xl font-black tracking-tight ${
-                  isLight ? 'text-slate-950' : 'text-white'
-                }`}>
-                  Catatan
-                </h2>
-                <span className={`text-xs font-mono font-black px-2.5 py-0.5 rounded-full border ${
-                  isLight
-                    ? 'bg-teal-100 border-teal-300 text-teal-900'
-                    : 'bg-sky-500/20 border-sky-500/40 text-sky-300'
-                }`}>
-                  {notes.length} Catatan
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
+  const ruledPaperStyle: React.CSSProperties = isLight
+    ? {
+        backgroundImage:
+          'repeating-linear-gradient(to bottom, transparent, transparent 27px, rgba(168, 152, 126, 0.17) 27px, rgba(168, 152, 126, 0.17) 28px)',
+        backgroundPositionY: '4px',
+      }
+    : {
+        backgroundImage:
+          'repeating-linear-gradient(to bottom, transparent, transparent 27px, rgba(148, 163, 184, 0.085) 27px, rgba(148, 163, 184, 0.085) 28px)',
+        backgroundPositionY: '4px',
+      };
 
-        {/* Tombol Catatan Suara Instan diletakkan di atas catatan (Header Utama) */}
-        <button
-          type="button"
-          onClick={() => {
-            primeMicrophoneStream();
-            setIsVoiceModalOpen(true);
-          }}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-black border transition-all cursor-pointer shadow-sm ${
-            isLight
-              ? 'bg-teal-600 hover:bg-teal-700 text-white border-teal-600 shadow-teal-600/20'
-              : 'bg-gradient-to-r from-teal-500 via-sky-500 to-indigo-500 hover:from-teal-600 hover:to-indigo-600 text-white border-teal-400/40 shadow-lg shadow-teal-500/20'
+  const activeCategoryTheme =
+    CATEGORY_PAPER_STYLES[selectedTag] || CATEGORY_PAPER_STYLES.Umum;
+
+  const renderNoteRichBody = (note: QuickNote, fullPage = false) => {
+    const familyClass = getFontFamilyClass(note.fontFamily);
+    const sizeClass = getFontSizeClass(note.fontSize, fullPage ? 'editor' : 'card');
+    const heightClass = fullPage ? 'min-h-[46vh]' : 'min-h-[84px]';
+
+    if (note.richContent && note.richContent.length > 0) {
+      return (
+        <div
+          style={ruledPaperStyle}
+          className={`${heightClass} py-1 font-medium break-words ${familyClass} ${sizeClass} ${
+            isLight ? 'text-slate-800' : 'text-slate-200'
           }`}
-          title="Rekam suara untuk membuat catatan baru secara instan tanpa mengetik"
         >
-          <Mic className="w-4 h-4 text-white animate-pulse" />
-          <span>Catatan Suara Instan</span>
-        </button>
-      </div>
+          {note.richContent.map((line: RichNoteSegment[], lineIdx: number) => (
+            <div key={lineIdx} className="min-h-[28px]">
+              {line.length === 0 ? (
+                <br />
+              ) : (
+                line.map((seg, segIdx) => {
+                  const colorHex = getInkColorHex(seg.color, isLight);
+                  return (
+                    <span
+                      key={segIdx}
+                      style={colorHex ? { color: colorHex } : undefined}
+                      className={[
+                        seg.bold ? 'font-bold' : '',
+                        seg.italic ? 'italic' : '',
+                        seg.underline ? 'underline decoration-1 underline-offset-4' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    >
+                      {seg.text}
+                    </span>
+                  );
+                })
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    }
 
-      {/* 1. FORM INPUT CATATAN BARU (DENGAN TAMBAH TANGGAL) */}
-      <div 
-        id="form-tambah-catatan"
-        className={`rounded-[28px] p-5 md:p-6 relative overflow-hidden transition-all duration-300 ${
-          isLight
-            ? 'bg-white border border-slate-200/90 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] text-slate-950'
-            : 'bg-[#0D1525] border border-slate-700/80 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] text-white'
+    return (
+      <div
+        style={ruledPaperStyle}
+        className={`${heightClass} py-1 whitespace-pre-wrap font-medium break-words ${familyClass} ${sizeClass} ${
+          isLight ? 'text-slate-800' : 'text-slate-200'
         }`}
       >
-        {!isLight && (
-          <>
-            {/* Top Accent Gradient Line */}
-            <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-teal-400/60 to-transparent pointer-events-none" />
-            {/* Subtle Ambient Corner Glows */}
-            <div className="pointer-events-none absolute -top-16 -right-16 w-44 h-44 bg-teal-500/10 rounded-full blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-16 -left-16 w-44 h-44 bg-sky-500/10 rounded-full blur-3xl" />
-          </>
-        )}
+        {note.text}
+      </div>
+    );
+  };
 
-        <div className={`flex items-center justify-between gap-2 pb-3 mb-4 border-b relative z-10 ${
-          isLight ? 'border-slate-200' : 'border-slate-800'
-        }`}>
-          <div className="flex items-center gap-2 font-black text-sm">
-            <span className={`w-2 h-2 rounded-full ${isLight ? 'bg-teal-600' : 'bg-teal-400 shadow-[0_0_8px_#2dd4bf]'}`} />
-            <span className={isLight ? 'text-slate-950' : 'text-white'}>Catatan Baru</span>
-          </div>
-        </div>
+  const readingNote = useMemo(
+    () => (readingNoteId ? notesWithNumbers.find((n) => n.id === readingNoteId) || null : null),
+    [readingNoteId, notesWithNumbers]
+  );
 
-        <form onSubmit={handleCreateNote} className="space-y-4 relative z-10">
-          {/* Baris Kontrol: Judul Catatan & Kategori (Tanggal Otomatis Direkam ke Riwayat) */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-            {/* Input Judul */}
-            <div className="md:col-span-8 space-y-1.5">
-              <label className={`text-xs font-bold flex items-center gap-1.5 ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
-                <FileText className={`w-3.5 h-3.5 ${isLight ? 'text-teal-600' : 'text-teal-400'}`} />
-                <span>Judul Catatan</span>
-              </label>
+  const readingNoteMeta = useMemo(() => {
+    if (!readingNote) return null;
+    const noteNumberBadge = `Catatan ${readingNote.assignedNumber}`;
+    const displayDate = formatDisplayDate(readingNote.date, readingNote.timestamp);
+    const primaryTag = readingNote.tags && readingNote.tags[0] ? readingNote.tags[0] : 'Umum';
+    const catTheme = CATEGORY_PAPER_STYLES[primaryTag] || CATEGORY_PAPER_STYLES.Umum;
+    const resolvedTitle =
+      readingNote.title && readingNote.title.trim() ? readingNote.title.trim() : noteNumberBadge;
+    return { displayDate, primaryTag, catTheme, resolvedTitle };
+  }, [readingNote]);
+
+  return (
+    <LayoutGroup id="notes-shared-layout">
+      {isEditorPageOpen ? (
+        /* HALAMAN KOSONG KHUSUS MENULIS CATATAN (Full Blank Page Editor) */
+        <>
+          <div
+            id="note-blank-page-editor"
+            className="pb-28 md:pb-16 space-y-4"
+          >
+            {/* Bar Navigasi Atas Halaman Kosong */}
+            <header
+              className={`relative overflow-hidden rounded-2xl rounded-b-[24px] px-3.5 py-2.5 sm:px-5 sm:py-3 border flex items-center justify-between gap-3 text-white transition-colors ${
+                isLight
+                  ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_8px_22px_-10px_rgba(3,45,34,0.42)]'
+                  : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_8px_22px_-10px_rgba(0,0,0,0.68)]'
+              }`}
+            >
+              <HeaderCurveOverlay isLight={isLight} idPrefix="notes-editor-hdr" subtle />
+              <div className="relative z-10 flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={closeEditorPage}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border bg-white/10 hover:bg-white/20 border-white/15 text-white transition-colors cursor-pointer active:scale-95 shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Kembali</span>
+                </button>
+                <span className="text-sm sm:text-base font-bold tracking-tight truncate text-white/95">
+                  {editingNote ? 'Edit Lembar Catatan' : 'Lembar Catatan Baru'}
+                </span>
+              </div>
+            </header>
+
+            {/* Lembar Kertas Penuh Halaman Kosong */}
+            <motion.form
+              id="form-tambah-catatan"
+              layoutId={!prefersReducedMotion && editingNote ? `note-card-${editingNote.id}` : undefined}
+              initial={
+                prefersReducedMotion || editingNote
+                  ? false
+                  : { opacity: 0, scale: 0.96, y: 10 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={
+                editingNote
+                  ? sharedNoteTransition
+                  : prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
+              }
+              style={{ borderRadius: 16 }}
+              onSubmit={handleSaveEditorNote}
+              className={`rounded-2xl border relative overflow-hidden z-10 transition-colors will-change-[transform,opacity] ${
+                isLight
+                  ? 'bg-[#FFFCF5] border-[#E6DEC9] text-slate-900 shadow-[0_14px_40px_-10px_rgba(92,74,45,0.14)]'
+                  : 'bg-gradient-to-b from-[#131C31] to-[#0E1525] border-[#263449] text-white shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)]'
+              }`}
+            >
+              {/* Aksen Pita Kategori di Atas Kertas */}
+              <div className={`h-1.5 w-full ${activeCategoryTheme.accentBar}`} />
+
+              <div className="p-4 sm:p-7 md:p-8 space-y-4 sm:space-y-5">
+              {/* Metadata Tanggal & Kategori (selalu bersebelahan sebaris) */}
+              <div className="flex flex-nowrap items-center justify-start gap-2 overflow-x-auto no-scrollbar">
+                <div
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md border text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 ${
+                    isLight
+                      ? 'bg-[#F8F3E6] border-[#E5DEC9] text-stone-700'
+                      : 'bg-[#18233C] border-[#2B3B5A] text-cyan-200'
+                  }`}
+                >
+                  <Clock className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-teal-700' : 'text-cyan-400'}`} />
+                  <span className="font-mono">
+                    {editingNote
+                      ? formatDisplayDate(editingNote.date, editingNote.timestamp)
+                      : formatDisplayDate(todayDateISO)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Tag className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-teal-700' : 'text-amber-400'}`} />
+                  <select
+                    id="composer-note-category"
+                    aria-label="Kategori Catatan"
+                    value={selectedTag}
+                    onChange={(e) => handleCategoryChange(e.target.value)}
+                    className={`rounded-md px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold border outline-hidden cursor-pointer ${
+                      isLight
+                        ? 'bg-white/90 border-[#E3DAC6] text-slate-900 focus:border-teal-600'
+                        : 'bg-[#17233D] border-[#2B3B5A] text-white focus:border-cyan-400'
+                    }`}
+                  >
+                    {CATEGORY_TAGS.filter((t) => t !== 'Semua').map((tag) => (
+                      <option
+                        key={tag}
+                        value={tag}
+                        className={isLight ? 'bg-white text-slate-950' : 'bg-[#152038] text-white'}
+                      >
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Toolbar Format Teks Sebaris (Tebal, Miring, Garis Bawah + Dropdown Model, Ukuran Angka & Warna) */}
+              <div
+                ref={toolbarRef}
+                className={`flex flex-nowrap items-center justify-between sm:justify-start gap-1 sm:gap-2 px-1.5 py-1.5 sm:px-2.5 sm:py-2 rounded-lg border relative ${
+                  isLight
+                    ? 'bg-[#F8F3E8]/95 border-[#E5DEC9]'
+                    : 'bg-[#162139]/95 border-[#283856]'
+                }`}
+              >
+                {/* Tebal / Miring / Garis Bawah */}
+                <div className="flex items-center gap-0.5 sm:gap-1 pr-1 sm:pr-2 border-r border-current/10 shrink-0">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execFormatCommand('bold')}
+                    aria-label="Font Tebal"
+                    aria-pressed={activeFormats.bold}
+                    title="Tebal (Bold)"
+                    className={`w-6.5 h-7 sm:w-8 sm:h-8 rounded-md flex items-center justify-center transition-all cursor-pointer border ${
+                      activeFormats.bold
+                        ? isLight
+                          ? 'bg-[#032D22] border-[#032D22] text-white'
+                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                        : isLight
+                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-slate-700'
+                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                    }`}
+                  >
+                    <Bold className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execFormatCommand('italic')}
+                    aria-label="Font Miring"
+                    aria-pressed={activeFormats.italic}
+                    title="Miring (Italic)"
+                    className={`w-6.5 h-7 sm:w-8 sm:h-8 rounded-md flex items-center justify-center transition-all cursor-pointer border ${
+                      activeFormats.italic
+                        ? isLight
+                          ? 'bg-[#032D22] border-[#032D22] text-white'
+                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                        : isLight
+                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-slate-700'
+                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                    }`}
+                  >
+                    <Italic className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execFormatCommand('underline')}
+                    aria-label="Garis Bawah Font"
+                    aria-pressed={activeFormats.underline}
+                    title="Garis Bawah (Underline)"
+                    className={`w-6.5 h-7 sm:w-8 sm:h-8 rounded-md flex items-center justify-center transition-all cursor-pointer border ${
+                      activeFormats.underline
+                        ? isLight
+                          ? 'bg-[#032D22] border-[#032D22] text-white'
+                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                        : isLight
+                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-slate-700'
+                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                    }`}
+                  >
+                    <Underline className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                </div>
+
+                {/* Pilihan Model Teks (Terlipat -> Klik untuk Buka) */}
+                <div className="relative shrink-0 pr-1 sm:pr-2 border-r border-current/10">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      setOpenToolbarMenu((prev) => (prev === 'font' ? null : 'font'))
+                    }
+                    aria-expanded={openToolbarMenu === 'font'}
+                    aria-label="Pilih Model Teks"
+                    title="Model Teks"
+                    className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold flex items-center gap-0.5 sm:gap-1 transition-all cursor-pointer border ${
+                      openToolbarMenu === 'font'
+                        ? isLight
+                          ? 'bg-[#032D22] border-[#032D22] text-white'
+                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                        : isLight
+                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
+                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                    }`}
+                  >
+                    <Type className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                    <span className={getFontFamilyClass(fontFamily)}>
+                      {NOTE_FONT_FAMILIES.find((f) => f.id === fontFamily)?.label || 'Sans'}
+                    </span>
+                    <ChevronDown
+                      className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
+                        openToolbarMenu === 'font' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openToolbarMenu === 'font' && (
+                    <div
+                      className={`absolute left-0 top-full mt-1.5 z-30 min-w-[110px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 ${
+                        isLight
+                          ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
+                          : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
+                      }`}
+                    >
+                      {NOTE_FONT_FAMILIES.map((ff) => (
+                        <button
+                          key={ff.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setFontFamily(ff.id);
+                            setOpenToolbarMenu(null);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${ff.className} ${
+                            fontFamily === ff.id
+                              ? isLight
+                                ? 'bg-[#032D22] text-white'
+                                : 'bg-cyan-400/20 text-cyan-200'
+                              : isLight
+                              ? 'text-stone-700 hover:bg-[#F3ECE0]'
+                              : 'text-slate-200 hover:bg-[#1B2947]'
+                          }`}
+                        >
+                          <span>{ff.label}</span>
+                          {fontFamily === ff.id && <Check className="w-3 h-3" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pilihan Ukuran Teks Angka (Terlipat -> Klik untuk Buka) */}
+                <div className="relative shrink-0 pr-1 sm:pr-2 border-r border-current/10">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      setOpenToolbarMenu((prev) => (prev === 'size' ? null : 'size'))
+                    }
+                    aria-expanded={openToolbarMenu === 'size'}
+                    aria-label="Pilih Ukuran Teks"
+                    title="Ukuran Teks"
+                    className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-mono font-bold flex items-center gap-0.5 sm:gap-1 transition-all cursor-pointer border ${
+                      openToolbarMenu === 'size'
+                        ? isLight
+                          ? 'bg-[#032D22] border-[#032D22] text-white'
+                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                        : isLight
+                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
+                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                    }`}
+                  >
+                    <span>{normalizeFontSize(fontSize)}</span>
+                    <ChevronDown
+                      className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
+                        openToolbarMenu === 'size' ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {openToolbarMenu === 'size' && (
+                    <div
+                      className={`absolute left-0 top-full mt-1.5 z-30 min-w-[74px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 ${
+                        isLight
+                          ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
+                          : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
+                      }`}
+                    >
+                      {NOTE_FONT_SIZES.map((sz) => {
+                        const activeSize = normalizeFontSize(fontSize) === sz.id;
+                        return (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setFontSize(sz.id);
+                              setOpenToolbarMenu(null);
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-mono font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                              activeSize
+                                ? isLight
+                                  ? 'bg-[#032D22] text-white'
+                                  : 'bg-cyan-400/20 text-cyan-200'
+                                : isLight
+                                ? 'text-stone-700 hover:bg-[#F3ECE0]'
+                                : 'text-slate-200 hover:bg-[#1B2947]'
+                            }`}
+                          >
+                            <span>{sz.label}</span>
+                            {activeSize && <Check className="w-3 h-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pilihan Warna Font (Terlipat -> Klik untuk Buka) */}
+                <div className="relative shrink-0">
+                  {(() => {
+                    const activeInkOption =
+                      NOTE_INK_COLORS.find((c) => c.id === activeFormats.color) || NOTE_INK_COLORS[0];
+                    const activeSwatchHex = isLight
+                      ? activeInkOption.lightHex
+                      : activeInkOption.darkHex;
+                    return (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() =>
+                          setOpenToolbarMenu((prev) => (prev === 'color' ? null : 'color'))
+                        }
+                        aria-expanded={openToolbarMenu === 'color'}
+                        aria-label="Pilih Warna Font"
+                        title="Warna Font"
+                        className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md flex items-center gap-1 transition-all cursor-pointer border ${
+                          openToolbarMenu === 'color'
+                            ? isLight
+                              ? 'bg-[#032D22] border-[#032D22] text-white'
+                              : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                            : isLight
+                            ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
+                            : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                        }`}
+                      >
+                        <Palette className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                        <span
+                          aria-hidden="true"
+                          style={{ backgroundColor: activeSwatchHex }}
+                          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border shrink-0 ${
+                            isLight ? 'border-stone-300' : 'border-white/40'
+                          }`}
+                        />
+                        <ChevronDown
+                          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
+                            openToolbarMenu === 'color' ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    );
+                  })()}
+
+                  {openToolbarMenu === 'color' && (
+                    <div
+                      className={`absolute right-0 top-full mt-1.5 z-30 p-2 rounded-lg border shadow-xl flex items-center gap-1.5 ${
+                        isLight
+                          ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
+                          : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
+                      }`}
+                    >
+                      {NOTE_INK_COLORS.map((ink) => {
+                        const isSelected = activeFormats.color === ink.id;
+                        const hex = isLight ? ink.lightHex : ink.darkHex;
+                        return (
+                          <button
+                            key={ink.id}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              applyInkColor(ink.id);
+                              setOpenToolbarMenu(null);
+                            }}
+                            title={`Warna ${ink.label}`}
+                            aria-label={`Warna Font ${ink.label}`}
+                            style={{ backgroundColor: hex }}
+                            className={`w-6 h-6 rounded-full cursor-pointer transition-transform border-2 shrink-0 ${
+                              isSelected
+                                ? isLight
+                                  ? 'scale-110 border-slate-900 ring-2 ring-teal-600/40'
+                                  : 'scale-110 border-white ring-2 ring-cyan-400/50'
+                                : isLight
+                                ? 'border-white/90 hover:scale-105'
+                                : 'border-slate-900/80 hover:scale-105'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Judul Catatan di Bawah Kartu Toolbar */}
               <input
+                id="composer-note-title"
                 type="text"
                 value={noteTitle}
                 onChange={(e) => setNoteTitle(e.target.value)}
                 placeholder="Judul catatan..."
-                className={`w-full rounded-xl px-3.5 py-2.5 text-xs transition-all font-semibold border ${
+                className={`w-full bg-transparent text-xl sm:text-2xl font-black tracking-tight outline-hidden pb-2 border-b ${
                   isLight
-                    ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-500 focus:bg-white'
-                    : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-400 focus:border-teal-400 focus:bg-[#16233B] focus:ring-1 focus:ring-teal-400/30'
+                    ? 'border-[#ECE4D3] text-slate-950 placeholder-stone-400 focus:border-teal-600'
+                    : 'border-[#22314A] text-white placeholder-slate-500 focus:border-cyan-400'
                 }`}
               />
-            </div>
 
-            {/* Pilihan Kategori */}
-            <div className="md:col-span-4 space-y-1.5">
-              <label className={`text-xs font-bold flex items-center gap-1.5 ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
-                <Tag className={`w-3.5 h-3.5 ${isLight ? 'text-teal-600' : 'text-amber-400'}`} />
-                <span>Kategori</span>
-              </label>
-              <select
-                value={selectedTag}
-                onChange={(e) => handleCategoryChange(e.target.value)}
-                className={`w-full rounded-xl px-3 py-2.5 text-xs transition-all font-bold border ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-teal-500'
-                    : 'bg-[#131D31] border-slate-700/80 text-white focus:border-teal-400 focus:ring-1 focus:ring-teal-400/30'
-                }`}
-              >
-                {CATEGORY_TAGS.filter((t) => t !== 'Semua').map((tag) => (
-                  <option key={tag} value={tag} className={isLight ? 'bg-white text-slate-950' : 'bg-[#131D31] text-white'}>
-                    {tag}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+              {/* Area Menulis Kosong Bergaris Kertas */}
+              <div className="relative">
+                {!plainContent.trim() && (
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-1 left-0 select-none ${getFontFamilyClass(
+                      fontFamily
+                    )} ${getFontSizeClass(fontSize, 'editor')} ${
+                      isLight ? 'text-stone-400' : 'text-slate-500'
+                    }`}
+                  >
+                    Mulai menulis catatan Anda di halaman kosong ini...
+                  </div>
+                )}
 
-          {/* Input Isi Catatan */}
-          <div className="space-y-1.5">
-            <label className={`block text-xs font-bold ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
-              Isi Catatan
-            </label>
-            <textarea
-              rows={4}
-              required
-              value={noteContent}
-              onChange={(e) => setNoteContent(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                  handleCreateNote(e);
-                }
-              }}
-              placeholder="Tulis catatan..."
-              className={`w-full rounded-2xl p-4 text-xs resize-y min-h-[110px] transition-all leading-relaxed font-semibold border ${
+                <div
+                  ref={editorRef}
+                  id="composer-note-content"
+                  role="textbox"
+                  aria-multiline="true"
+                  aria-label="Isi Catatan"
+                  contentEditable
+                  suppressContentEditableWarning
+                  onInput={syncEditorState}
+                  onKeyUp={refreshActiveFormats}
+                  onMouseUp={refreshActiveFormats}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const text = e.clipboardData.getData('text/plain');
+                    if (text) {
+                      document.execCommand('insertText', false, text);
+                      syncEditorState();
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      handleSaveEditorNote();
+                    }
+                  }}
+                  style={ruledPaperStyle}
+                  className={`w-full min-h-[52vh] py-1 outline-hidden break-words ${getFontFamilyClass(
+                    fontFamily
+                  )} ${getFontSizeClass(fontSize, 'editor')} ${
+                    isLight ? 'text-slate-800' : 'text-slate-100'
+                  }`}
+                />
+              </div>
+            </div>
+          </motion.form>
+
+          {/* Tombol Aksi Model Panjang di Bawah Kartu Catatan */}
+          <div className="flex flex-col gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => handleSaveEditorNote()}
+              disabled={!canSaveNote}
+              className={`w-full font-black text-sm px-5 py-3.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed ${
                 isLight
-                  ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-500 focus:bg-white'
-                  : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-400 focus:border-teal-400 focus:bg-[#16233B] focus:ring-1 focus:ring-teal-400/30'
+                  ? 'bg-[#032D22] hover:bg-[#043D2E] text-white shadow-md shadow-emerald-950/15'
+                  : 'bg-gradient-to-r from-teal-400 to-cyan-400 hover:from-teal-300 hover:to-cyan-300 text-slate-950 shadow-lg shadow-teal-500/20'
               }`}
-            />
-          </div>
-
-          {/* Tombol Simpan & Info Tanggal Otomatis */}
-          <div className="flex flex-wrap justify-between items-center pt-2 gap-3">
-            <div className={`text-[11px] flex items-center gap-1.5 font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-              <Clock className={`w-3.5 h-3.5 ${isLight ? 'text-teal-600' : 'text-teal-400'}`} />
-              <span className="font-semibold font-mono">{formatDisplayDate(todayDateISO)}</span>
-            </div>
+            >
+              <Check className="w-4 h-4 stroke-[2.5]" />
+              <span>{editingNote ? 'Simpan Perubahan' : 'Simpan Catatan'}</span>
+            </button>
 
             <button
-              type="submit"
-              disabled={!noteContent.trim()}
-              className={`font-black text-xs px-6 py-2.5 rounded-xl ${
-                isLight 
-                  ? 'bg-[#003B2F] hover:bg-[#002e24] text-white shadow-md' 
-                  : 'bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 shadow-lg shadow-teal-500/20 font-extrabold'
-              } disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer flex items-center gap-2 active:scale-98`}
+              type="button"
+              onClick={() => {
+                primeMicrophoneStream();
+                setIsVoiceModalOpen(true);
+              }}
+              className={`w-full px-5 py-3 rounded-lg text-sm font-bold border flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99] ${
+                isLight
+                  ? 'bg-[#FFFCF5] hover:bg-[#F5EFE2] text-teal-800 border-[#E4DBC8] shadow-xs'
+                  : 'bg-[#142038] hover:bg-[#1B2B4B] text-cyan-200 border-cyan-400/35 shadow-md'
+              }`}
             >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>Simpan Catatan</span>
+              <Mic className={`w-4 h-4 ${isLight ? 'text-teal-700' : 'text-cyan-300'}`} />
+              <span>Catatan Suara Instan</span>
             </button>
           </div>
-        </form>
-      </div>
+        </div>
 
-      {/* 2. DAFTAR RIWAYAT CATATAN */}
-      <div 
-        id="riwayat-catatan-container"
-        className="space-y-4"
-      >
-        {/* Header Riwayat & Filter */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 pb-2">
-          <div>
-            <h3 className={`text-lg font-black tracking-tight flex items-center gap-2 ${
-              isLight ? 'text-slate-950' : 'text-white'
-            }`}>
-              <Layers className="w-5 h-5 text-teal-500" />
-              <span>Riwayat Catatan</span>
+        <VoiceNoteRecorderModal
+          isOpen={isVoiceModalOpen}
+          onClose={() => setIsVoiceModalOpen(false)}
+          onFinishSaveDirectly={handleSaveVoiceNoteDirectly}
+          onApplyToForm={handleApplyVoiceToForm}
+          theme={theme}
+        />
+      </>
+      ) : readingNote && readingNoteMeta ? (
+        /* HALAMAN BACA KERTAS PENUH (Ketika Kartu Catatan Diklik) */
+        <div
+          id="note-full-page-reader"
+          className="pb-28 md:pb-16 space-y-4"
+        >
+          {/* Bar Navigasi Atas Halaman Baca Penuh */}
+          <header
+            className={`relative overflow-hidden rounded-2xl rounded-b-[24px] px-3.5 py-2.5 sm:px-5 sm:py-3 border flex items-center justify-between gap-3 text-white transition-colors ${
+              isLight
+                ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_8px_22px_-10px_rgba(3,45,34,0.42)]'
+                : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_8px_22px_-10px_rgba(0,0,0,0.68)]'
+            }`}
+          >
+            <HeaderCurveOverlay isLight={isLight} idPrefix="notes-reader-hdr" subtle />
+            <div className="relative z-10 flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setReadingNoteId(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border bg-white/10 hover:bg-white/20 border-white/15 text-white transition-colors cursor-pointer active:scale-95 shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Kembali</span>
+              </button>
+              <span className="text-sm sm:text-base font-bold tracking-tight truncate text-white/95">
+                {readingNoteMeta.resolvedTitle}
+              </span>
+            </div>
+          </header>
+
+          {/* Lembaran Kertas Penuh Baca Catatan (Shared Element dengan Kartu di Daftar) */}
+          <motion.article
+            layoutId={!prefersReducedMotion ? `note-card-${readingNote.id}` : undefined}
+            transition={sharedNoteTransition}
+            style={{ borderRadius: 16 }}
+            className={`rounded-2xl border relative overflow-hidden z-10 transition-colors will-change-[transform,opacity] ${
+              isLight
+                ? 'bg-[#FFFCF5] border-[#E6DEC9] text-slate-900 shadow-[0_14px_40px_-10px_rgba(92,74,45,0.14)]'
+                : 'bg-gradient-to-b from-[#131C31] to-[#0E1525] border-[#263449] text-white shadow-[0_20px_50px_-12px_rgba(0,0,0,0.75)]'
+            }`}
+          >
+            <div className={`h-1.5 w-full ${readingNoteMeta.catTheme.accentBar}`} />
+
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, delay: 0.04, ease: 'easeOut' }}
+              className="p-5 sm:p-7 md:p-8 space-y-5 will-change-[transform,opacity]"
+            >
+              {/* Metadata Tanggal & Kategori */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-bold ${
+                    isLight
+                      ? 'bg-[#F8F3E6] border-[#E5DEC9] text-stone-700'
+                      : 'bg-[#18233C] border-[#2B3B5A] text-cyan-200'
+                  }`}
+                >
+                  <Calendar className={`w-3.5 h-3.5 ${isLight ? 'text-teal-700' : 'text-cyan-400'}`} />
+                  <span className="font-mono">{readingNoteMeta.displayDate}</span>
+                </div>
+
+              <span
+                className={`text-xs font-bold px-3 py-1.5 rounded-md border ${
+                  isLight ? readingNoteMeta.catTheme.lightBadge : readingNoteMeta.catTheme.darkBadge
+                }`}
+              >
+                {readingNoteMeta.primaryTag}
+              </span>
+
+              {(readingNote.isVoiceNote || readingNote.audioUrl) && (
+                <span
+                  className={`text-xs font-bold px-2.5 py-1.5 rounded-md border flex items-center gap-1 font-mono ${
+                    isLight
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  }`}
+                >
+                  <Mic className="w-3 h-3" /> Suara
+                </span>
+              )}
+            </div>
+
+            {/* Judul Catatan */}
+            <h3
+              className={`text-xl sm:text-2xl font-black tracking-tight pb-3 border-b break-words ${
+                isLight ? 'border-[#ECE4D3] text-slate-950' : 'border-[#22314A] text-white'
+              }`}
+            >
+              {readingNoteMeta.resolvedTitle}
             </h3>
-          </div>
 
-          {/* Search Bar */}
+            {/* Isi Catatan Penuh Bergaris Kertas */}
+            {renderNoteRichBody(readingNote, true)}
+
+            {readingNote.audioUrl && (
+              <div className="pt-2">
+                <VoiceNotePlayer
+                  audioUrl={readingNote.audioUrl}
+                  duration={readingNote.audioDuration}
+                  isLight={isLight}
+                />
+              </div>
+            )}
+
+            {/* Footer Aksi di Dalam Lembaran Catatan: Edit & Salin */}
+            <div
+              className={`pt-4 border-t flex flex-wrap items-center justify-between gap-3 text-xs ${
+                isLight ? 'border-[#ECE4D3] text-stone-500' : 'border-[#22314A] text-slate-400'
+              }`}
+            >
+              <span className="font-mono text-[11px]">{readingNote.createdAt}</span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openEditNotePage(readingNote)}
+                  className={`px-3.5 py-2 rounded-lg border transition-colors flex items-center gap-1.5 cursor-pointer font-bold ${
+                    isLight
+                      ? 'bg-[#F8F3E6] text-teal-800 hover:bg-[#EFE7D4] border-[#E0D6C0]'
+                      : 'bg-[#19243D] text-cyan-200 hover:bg-[#223154] border-[#2E4166]'
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyNote(
+                      readingNote.id,
+                      `${readingNoteMeta.resolvedTitle}\nTanggal: ${readingNoteMeta.displayDate}\n\n${readingNote.text}`
+                    )
+                  }
+                  className={`px-3.5 py-2 rounded-lg border transition-colors flex items-center gap-1.5 cursor-pointer font-bold ${
+                    isLight
+                      ? 'bg-white text-stone-700 hover:bg-[#F5EFE2] border-[#E0D6C0]'
+                      : 'bg-[#19243D] text-slate-200 hover:bg-[#223154] border-[#2E4166]'
+                  }`}
+                >
+                  {copiedId === readingNote.id ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      <span className={`font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-300'}`}>
+                        Tersalin
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+            </motion.div>
+          </motion.article>
+        </div>
+      ) : (
+        <div className="space-y-6 pb-28 md:pb-16 relative">
+      {/* Header Utama Fitur Catatan */}
+      <UnifiedPageHeader
+        isLight={isLight}
+        idPrefix="notes-hdr"
+        icon={<StickyNote className="w-5 h-5 sm:w-6 sm:h-6" />}
+        title="Catatan & Memo"
+        rightSlot={
+          <button
+            type="button"
+            onClick={() => {
+              primeMicrophoneStream();
+              setIsVoiceModalOpen(true);
+            }}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer shadow-sm active:scale-95 ${
+              isLight
+                ? 'bg-white text-[#032D22] hover:bg-emerald-50 border-emerald-200/60'
+                : 'bg-teal-400 hover:bg-teal-300 text-slate-950 border-teal-300/40'
+            }`}
+            title="Rekam suara untuk membuat catatan baru secara instan tanpa mengetik"
+          >
+            <Mic className="w-4 h-4 animate-pulse" />
+            <span>Catatan Suara Instan</span>
+          </button>
+        }
+      />
+
+      {/* DAFTAR LEMBARAN CATATAN & FILTER */}
+      <div id="riwayat-catatan-container" className="space-y-4">
+        <div className="flex items-center justify-end gap-3">
           <div className="flex items-center gap-2 w-full md:w-auto">
-            <div className="relative flex-1 md:w-64">
-              <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
-                isLight ? 'text-slate-400' : 'text-white/40'
-              }`} />
+            <div className="relative flex-1 md:w-72">
+              <Search
+                className={`w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                  isLight ? 'text-stone-400' : 'text-slate-400'
+                }`}
+              />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari catatan..."
-                className={`w-full rounded-xl pl-8 pr-3 py-1.5 text-xs font-semibold border transition-all ${
+                className={`w-full rounded-2xl pl-9 pr-8 py-2 text-xs font-semibold border transition-all outline-hidden ${
                   isLight
-                    ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:bg-white focus:border-teal-500'
-                    : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-400 focus:border-teal-400'
+                    ? 'bg-[#FFFCF5] border-[#E6DFD1] text-slate-900 placeholder-stone-400 focus:bg-white focus:border-teal-600'
+                    : 'bg-[#121A2E] border-[#263449] text-white placeholder-slate-400 focus:border-cyan-400/60'
                 }`}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg cursor-pointer ${
+                    isLight ? 'text-stone-400 hover:text-stone-700' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Filter Tag Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
-          <Filter className={`w-3 h-3 shrink-0 ml-1 mr-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
-          {CATEGORY_TAGS.map((tag) => (
-            <button
-              key={tag}
-              onClick={() => setFilterTag(tag)}
-              className={`text-[11px] px-3 py-1 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                filterTag === tag
-                  ? isLight
-                    ? 'bg-[#003B2F] border-[#003B2F] text-white shadow-xs'
-                    : 'bg-teal-500/25 border-teal-500/50 text-teal-200 shadow-xs'
-                  : isLight
-                  ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
-                  : 'bg-[#131D31] hover:bg-[#1A2640] border-slate-800 text-slate-300 hover:text-white'
+        {/* Daftar Lembaran Kertas Catatan */}
+        {filteredNotes.length === 0 ? (
+          <div
+            className={`p-10 sm:p-12 text-center rounded-[26px] border space-y-3.5 relative overflow-hidden ${
+              isLight
+                ? 'bg-[#FFFCF5] border-[#E8E0D0] text-slate-800 shadow-[0_8px_24px_-6px_rgba(90,72,40,0.08)]'
+                : 'bg-[#11192B] border-[#263449] text-slate-300 shadow-xl'
+            }`}
+          >
+            <div
+              className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border ${
+                isLight
+                  ? 'bg-amber-50/80 border-amber-200/70 text-teal-800'
+                  : 'bg-[#18233C] border-[#2D3E5E] text-cyan-300'
               }`}
             >
-              {tag}
-            </button>
-          ))}
-        </div>
-
-        {/* Daftar Kartu Catatan (Catatan 1, Catatan 2, Catatan 3, dll.) */}
-        {filteredNotes.length === 0 ? (
-          <div className={`p-12 text-center rounded-[24px] border space-y-3 ${
-            isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-[#0F172A] border-slate-800 text-slate-300'
-          }`}>
-            <StickyNote className={`w-10 h-10 mx-auto ${isLight ? 'text-slate-400' : 'text-slate-500'}`} />
+              <Feather className="w-6 h-6" />
+            </div>
             <div className="space-y-1">
               <h4 className={`text-sm font-black ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                {searchQuery || filterTag !== 'Semua' 
-                  ? 'Catatan tidak ditemukan' 
-                  : 'Belum ada catatan'}
+                {searchQuery
+                  ? 'Catatan tidak ditemukan'
+                  : 'Lembaran catatan masih kosong'}
               </h4>
+              <p className={`text-xs max-w-xs mx-auto ${isLight ? 'text-stone-500' : 'text-slate-400'}`}>
+                {searchQuery
+                  ? 'Coba ubah kata kunci pencarian Anda.'
+                  : 'Tekan tombol tambah (+) di pojok kanan bawah untuk membuka halaman kosong menulis catatan.'}
+              </p>
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-3">
             {filteredNotes.map((note) => {
               const noteNumberBadge = `Catatan ${note.assignedNumber}`;
               const displayDate = formatDisplayDate(note.date, note.timestamp);
+              const primaryTag = note.tags && note.tags[0] ? note.tags[0] : 'Umum';
+              const catTheme = CATEGORY_PAPER_STYLES[primaryTag] || CATEGORY_PAPER_STYLES.Umum;
+              const resolvedTitle =
+                note.title && note.title.trim() ? note.title.trim() : noteNumberBadge;
+              const isMenuOpen = openMenuNoteId === note.id;
+              const isConfirmingDelete = confirmDeleteId === note.id;
 
               return (
-                <div
+                <motion.article
                   key={note.id}
-                  className={`rounded-[22px] p-5 flex flex-col justify-between group transition-all duration-300 border relative overflow-hidden ${
+                  layoutId={!prefersReducedMotion ? `note-card-${note.id}` : undefined}
+                  transition={sharedNoteTransition}
+                  style={{ borderRadius: 16 }}
+                  className={`rounded-2xl border relative transition-colors duration-150 will-change-[transform,opacity] ${
+                    isMenuOpen ? 'z-20' : 'z-0'
+                  } ${
                     isLight
-                      ? 'bg-white border-slate-200/90 hover:border-teal-500/60 text-slate-950 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)] hover:shadow-md'
-                      : 'bg-[#0F172A] border-slate-800 hover:border-teal-500/40 text-white shadow-xl hover:shadow-2xl'
+                      ? `${catTheme.lightCard} text-slate-900 shadow-[0_4px_16px_-4px_rgba(92,74,45,0.08)] hover:shadow-[0_10px_24px_-6px_rgba(92,74,45,0.14)]`
+                      : `${catTheme.darkCard} text-white shadow-[0_8px_22px_-6px_rgba(0,0,0,0.45)]`
                   }`}
                 >
-                  <div className="relative z-10">
-                    {/* Header Kartu: Nama Catatan (Catatan 1, 2, dll.) & Tanggal */}
-                    <div className={`flex items-start justify-between gap-3 pb-3 border-b ${
-                      isLight ? 'border-slate-100' : 'border-slate-800'
-                    }`}>
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {/* Label Penomoran Catatan 1, Catatan 2, dll. */}
-                          <span className={`text-xs font-black px-2.5 py-0.5 rounded-lg font-mono border ${
-                            isLight
-                              ? 'bg-teal-50 text-teal-800 border-teal-200'
-                              : 'bg-teal-500/15 border-teal-500/30 text-teal-300'
-                          }`}>
-                            {noteNumberBadge}
+                  {/* Aksen Pita Kiri */}
+                  <div
+                    aria-hidden="true"
+                    className={`absolute left-0 top-3.5 bottom-3.5 w-[3.5px] rounded-r-full opacity-90 ${catTheme.accentBar}`}
+                  />
+
+                  {/* Baris Kartu Ringkas (Klik untuk Buka Halaman Catatan Penuh) */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setOpenMenuNoteId(null);
+                      setConfirmDeleteId(null);
+                      setReadingNoteId(note.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setOpenMenuNoteId(null);
+                        setConfirmDeleteId(null);
+                        setReadingNoteId(note.id);
+                      }
+                    }}
+                    className="w-full px-4 sm:px-5 py-3.5 sm:py-4 pl-5 sm:pl-6 flex items-center justify-between gap-3 cursor-pointer select-none rounded-2xl transition-transform duration-150 active:scale-[0.985] will-change-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/60"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h4
+                        className={`text-sm sm:text-base font-extrabold tracking-tight leading-snug truncate ${
+                          isLight ? 'text-slate-900' : 'text-white'
+                        }`}
+                      >
+                        {resolvedTitle}
+                      </h4>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          className={`font-bold px-2 py-0.5 rounded-md border ${
+                            isLight ? catTheme.lightBadge : catTheme.darkBadge
+                          }`}
+                        >
+                          {primaryTag}
+                        </span>
+
+                        {(note.isVoiceNote || note.audioUrl) && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border flex items-center gap-1 font-mono ${
+                              isLight
+                                ? 'bg-white/80 border-emerald-200 text-emerald-800'
+                                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                            }`}
+                          >
+                            <Mic className="w-2.5 h-2.5" /> Suara
                           </span>
+                        )}
 
-                          {/* Tag Kategori */}
-                          {note.tags && note.tags[0] && (
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                              isLight
-                                ? 'bg-slate-100 border-slate-200 text-slate-700'
-                                : 'bg-[#131D31] border-slate-700/60 text-slate-300'
-                            }`}>
-                              {note.tags[0]}
-                            </span>
-                          )}
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold ml-0.5 ${
+                            isLight ? 'text-stone-600' : 'text-slate-300'
+                          }`}
+                        >
+                          <Calendar className="w-3 h-3 opacity-75" />
+                          <span>{displayDate}</span>
+                        </span>
+                      </div>
+                    </div>
 
-                          {/* Badge Catatan Suara */}
-                          {(note.isVoiceNote || note.audioUrl) && (
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 font-mono ${
+                    {/* Menu Titik Tiga (⋮) di Sisi Kanan */}
+                    <div
+                      className="relative shrink-0"
+                      data-note-menu-id={note.id}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Opsi untuk ${resolvedTitle}`}
+                        aria-expanded={isMenuOpen}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteId(null);
+                          setOpenMenuNoteId((prev) => (prev === note.id ? null : note.id));
+                        }}
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                          isMenuOpen
+                            ? isLight
+                              ? 'bg-black/10 text-slate-900'
+                              : 'bg-white/15 text-white'
+                            : isLight
+                            ? 'text-stone-600 hover:bg-black/5 hover:text-slate-900'
+                            : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+
+                      {isMenuOpen && (
+                        <div
+                          className={`absolute right-0 top-full mt-1.5 z-30 min-w-[168px] p-1.5 rounded-xl border shadow-xl ${
+                            isLight
+                              ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
+                              : 'bg-[#121B30] border-[#2D3E60] shadow-black/70'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuNoteId(null);
+                              setReadingNoteId(note.id);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
                               isLight
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                            }`}>
-                              <Mic className="w-2.5 h-2.5" /> Suara
-                            </span>
+                                ? 'text-stone-700 hover:bg-[#F3ECE0]'
+                                : 'text-slate-200 hover:bg-[#1B2947]'
+                            }`}
+                          >
+                            <StickyNote className="w-3.5 h-3.5" />
+                            <span>Buka Catatan</span>
+                          </button>
+
+                          <div
+                            className={`my-1 h-[1px] ${
+                              isLight ? 'bg-[#ECE4D3]' : 'bg-[#24324D]'
+                            }`}
+                          />
+
+                          {isConfirmingDelete ? (
+                            <div className="p-1 space-y-1.5">
+                              <p
+                                className={`text-[11px] font-bold px-1 ${
+                                  isLight ? 'text-rose-700' : 'text-rose-300'
+                                }`}
+                              >
+                                Hapus catatan ini?
+                              </p>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteNote(note.id);
+                                    setConfirmDeleteId(null);
+                                    setOpenMenuNoteId(null);
+                                    if (readingNoteId === note.id) setReadingNoteId(null);
+                                  }}
+                                  className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer transition-colors"
+                                >
+                                  Ya, Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                                    isLight
+                                      ? 'text-stone-600 hover:bg-stone-100'
+                                      : 'text-slate-300 hover:bg-white/10'
+                                  }`}
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(note.id)}
+                              className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+                                isLight
+                                  ? 'text-rose-600 hover:bg-rose-50'
+                                  : 'text-rose-400 hover:bg-rose-500/15'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus</span>
+                            </button>
                           )}
                         </div>
-
-                        {/* Judul Catatan */}
-                        {note.title && note.title !== noteNumberBadge && (
-                          <h4 className={`text-sm font-black tracking-tight pt-0.5 ${
-                            isLight ? 'text-slate-950' : 'text-white'
-                          }`}>
-                            {note.title}
-                          </h4>
-                        )}
-                      </div>
-
-                      {/* Badge Tanggal Prominen */}
-                      <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-bold shrink-0 ${
-                        isLight
-                          ? 'bg-slate-100 border-slate-200/80 text-slate-700'
-                          : 'bg-[#131D31] border-slate-700/70 text-teal-300'
-                      }`}>
-                        <Calendar className={`w-3.5 h-3.5 ${isLight ? 'text-teal-700' : 'text-teal-400'}`} />
-                        <span className="font-mono">{displayDate}</span>
-                      </div>
-                    </div>
-
-                    {/* Isi Catatan */}
-                    <div className={`py-3 text-xs whitespace-pre-wrap leading-relaxed font-semibold ${
-                      isLight ? 'text-slate-800' : 'text-slate-200'
-                    }`}>
-                      {note.text}
-                    </div>
-
-                    {/* Voice Note Audio Player jika ada rekaman suara */}
-                    {note.audioUrl && (
-                      <VoiceNotePlayer
-                        audioUrl={note.audioUrl}
-                        duration={note.audioDuration}
-                        isLight={isLight}
-                      />
-                    )}
-                  </div>
-
-                  {/* Footer Kartu: Timestamp detail & Tombol Aksi */}
-                  <div className={`pt-3 border-t flex items-center justify-between text-[11px] relative z-10 ${
-                    isLight ? 'border-slate-100 text-slate-500' : 'border-slate-800 text-slate-400'
-                  }`}>
-                    <span className="font-mono text-[10px]">
-                      {note.createdAt}
-                    </span>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyNote(note.id, `${note.title || noteNumberBadge}\nTanggal: ${displayDate}\n\n${note.text}`)}
-                        className={`px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1 cursor-pointer font-semibold ${
-                          isLight
-                            ? 'text-slate-600 hover:text-slate-950 hover:bg-slate-100 border-slate-200'
-                            : 'text-slate-400 hover:text-teal-300 hover:bg-[#131D31] border-slate-800 hover:border-slate-700'
-                        }`}
-                        title="Salin isi catatan"
-                      >
-                        {copiedId === note.id ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-600" />
-                            <span className="text-[10px] text-emerald-700 font-bold">Tersalin</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span className="text-[10px]">Salin</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(`Hapus ${noteNumberBadge}?`)) {
-                            onDeleteNote(note.id);
-                          }
-                        }}
-                        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                          isLight
-                            ? 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-                            : 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/10'
-                        }`}
-                        title={`Hapus ${noteNumberBadge}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      )}
                     </div>
                   </div>
-                </div>
+                </motion.article>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* TOMBOL TAMBAH BULAT (FAB) -> LANGSUNG BUKA HALAMAN KOSONG */}
+      <button
+        type="button"
+        id="notes-add-fab"
+        onClick={openBlankNotePage}
+        aria-label="Buat Catatan Baru"
+        title="Buka Halaman Kosong untuk Mencatat"
+        className={`fixed bottom-[94px] right-4 sm:right-6 md:bottom-8 md:right-8 z-30 w-14 h-14 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+          isLight
+            ? 'bg-[#032D22] hover:bg-[#043D2E] text-white border border-teal-400/35 shadow-[0_12px_28px_-4px_rgba(3,45,34,0.48)] focus-visible:ring-teal-600'
+            : 'bg-gradient-to-br from-teal-400 to-cyan-400 hover:from-teal-300 hover:to-cyan-300 text-slate-950 border border-cyan-200/60 shadow-[0_12px_28px_-4px_rgba(45,212,191,0.45)] focus-visible:ring-cyan-400'
+        }`}
+      >
+        <Plus className="w-6 h-6 stroke-[2.6]" />
+      </button>
 
       {/* Modal Perekam Catatan Suara Instan */}
       <VoiceNoteRecorderModal
@@ -638,6 +1761,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onApplyToForm={handleApplyVoiceToForm}
         theme={theme}
       />
-    </div>
+        </div>
+      )}
+    </LayoutGroup>
   );
 };

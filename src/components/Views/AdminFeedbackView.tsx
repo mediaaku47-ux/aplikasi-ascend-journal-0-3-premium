@@ -20,6 +20,7 @@ import { dbService, isSupabaseConfigured, subscribeToAllFeedbacks } from '../../
 import { isSupabaseConfigured as hasSupabaseClient } from '../../lib/supabase';
 import { checkIsAdminUser } from '../../utils/admin';
 import { AnimatedCounter } from '../AnimatedCounter';
+import { HeaderCurveOverlay } from '../HeaderCurveOverlay';
 
 export interface UserFeedbackRecord {
   id: string;
@@ -409,13 +410,13 @@ END $$;`;
       {/* Header Banner (tampil penuh jika bukan mode embedded di Portal Admin) */}
       {!embedded ? (
         <div
-          className={`relative overflow-hidden rounded-3xl p-5 sm:p-6 border shadow-md ${
+          className={`relative overflow-hidden rounded-2xl rounded-b-[28px] p-5 sm:p-6 border ${
             isLight
-              ? 'bg-gradient-to-br from-[#064E3B] via-[#043E30] to-[#022C22] border-emerald-700/40 text-white'
-              : 'bg-gradient-to-br from-[#0c1427] via-[#111C38] to-[#0A1020] border-white/10 text-white'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 text-white shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 text-white shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
           }`}
         >
-          <div className="pointer-events-none absolute -right-12 -top-12 w-52 h-52 bg-emerald-400/15 rounded-full blur-3xl" />
+          <HeaderCurveOverlay isLight={isLight} idPrefix="admin-fb-hdr" />
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
@@ -431,7 +432,7 @@ END $$;`;
                 Penilaian &amp; Saran Pengguna
               </h1>
               <p className="text-xs sm:text-sm text-emerald-100/80 max-w-2xl leading-relaxed">
-                Pantau rata-rata penilaian, tingkat kepuasan, distribusi bintang, dan saran masukan pengguna.
+                Pantau penilaian bintang dan masukan pengguna.
               </p>
             </div>
 

@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { UserProfile } from '../../types';
 import { 
   User as UserIcon, 
   Smartphone, 
-  CheckCircle2,
   Save,
   Sun,
   Moon,
@@ -11,7 +11,8 @@ import {
   ChevronRight,
   RotateCcw,
   Star,
-  ShieldAlert
+  ShieldAlert,
+  Quote
 } from 'lucide-react';
 import { MONTH_NAMES_ID, getDaysInMonth, getYearOptions } from '../../utils/dateUtils';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
@@ -19,6 +20,7 @@ import { AppLogo } from '../AppLogo';
 import { AccordionSection } from '../AccordionSection';
 import { User as SupabaseUser } from '@supabase/supabase-js';
 import { SecurityAuditModal } from '../SecurityAuditModal';
+import { BlockedNotificationGuideModal } from '../BlockedNotificationGuideModal';
 import { checkIsAdminUser } from '../../utils/admin';
 import { 
   getNotificationPermissionStatus, 
@@ -28,6 +30,9 @@ import {
   sendTestNotification,
   isWebNotificationSupported,
   isIOSNotStandalone,
+  setDismissedPermissionPrompt,
+  subscribeToWebPush,
+  NOTIFICATION_BLOCKED_GUIDE_MESSAGE,
   DeviceNotificationSettings 
 } from '../../utils/notifications';
 
@@ -51,8 +56,41 @@ interface SettingsViewProps {
   onNavigateToDashboard?: () => void;
   onShowToast?: (msg: string) => void;
   theme?: 'dark' | 'light';
-  onToggleTheme?: () => void;
+  onToggleTheme?: (silent?: boolean) => void;
 }
+
+const DEFAULT_HERO_SUBTITLE = 'Bangun kebiasaan dan capai tujuan.';
+const MAX_SUBTITLE_WORDS = 10;
+const LEGACY_DEFAULT_SUBTITLES = new Set([
+  'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+  'Ayo lebih produktif lagi.',
+  'Ayo lebih produktif lagi hari ini.',
+  'Fokus hari ini: atur agenda & tuntaskan target harian Anda.',
+  'Fokus hari ini: jaga konsistensi rutinitas & streak kebiasaan Anda.',
+  'Fokus hari ini: pantau pemasukan, pengeluaran, dan target tabungan.',
+]);
+
+const resolveInitialHeroSubtitle = (raw?: string): string => {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed || LEGACY_DEFAULT_SUBTITLES.has(trimmed)) {
+    return DEFAULT_HERO_SUBTITLE;
+  }
+  return trimmed;
+};
+
+const countWords = (text: string): number => {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+};
+
+const limitToMaxWords = (text: string, maxWords = MAX_SUBTITLE_WORDS): string => {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  const words = trimmed.split(/\s+/);
+  if (words.length <= maxWords) return text;
+  return words.slice(0, maxWords).join(' ');
+};
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   userProfile,
@@ -76,32 +114,88 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleTheme,
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   // Sistem Accordion: Semua bagian dalam keadaan TERLIPAT saat halaman dibuka (null)
   const [openSection, setOpenSection] = useState<string | null>(null);
   const toggleSection = (id: string) => setOpenSection((prev) => (prev === id ? null : id));
 
+  const [draftTheme, setDraftTheme] = useState<'dark' | 'light'>(theme);
+  const draftIsLight = draftTheme === 'light';
   const [name, setName] = useState(userProfile.name);
-  const [greetingSubtitle] = useState(userProfile.greetingSubtitle);
+  const [greetingSubtitle, setGreetingSubtitle] = useState(() =>
+    limitToMaxWords(resolveInitialHeroSubtitle(userProfile.greetingSubtitle))
+  );
+  const [subtitleWordLimitError, setSubtitleWordLimitError] = useState(false);
   const [selectedMonthIdx, setSelectedMonthIdx] = useState(userProfile.monthIndex ?? 2);
   const [selectedYear, setSelectedYear] = useState(userProfile.year || 2026);
   const [currencySymbol, setCurrencySymbol] = useState(userProfile.currencySymbol);
   const [streakDays] = useState(userProfile.streakDays);
   const [showShortcutInfo, setShowShortcutInfo] = useState(false);
   const [showSecurityModal, setShowSecurityModal] = useState(false);
-  const [isSavedRecently, setIsSavedRecently] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ key: number; message: string } | null>(null);
+  const saveFeedbackTimerRef = useRef<number | null>(null);
   const { isInstallable, install } = usePWAInstall();
 
-  // Preferensi Notifikasi & Izin Resmi Perangkat
-  const [notifSettings, setNotifSettings] = useState<DeviceNotificationSettings>(getNotificationSettings());
+  // Preferensi Notifikasi & Izin Resmi Perangkat (disimpan hanya saat tombol Simpan ditekan)
+  const [savedNotifSettings, setSavedNotifSettings] = useState<DeviceNotificationSettings>(() =>
+    getNotificationSettings()
+  );
+  const [notifSettings, setNotifSettings] = useState<DeviceNotificationSettings>(() =>
+    getNotificationSettings()
+  );
+  const savedNotifRef = useRef<DeviceNotificationSettings>(savedNotifSettings);
+  savedNotifRef.current = savedNotifSettings;
+
   const [permissionStatus, setPermissionStatus] = useState(getNotificationPermissionStatus());
   const [isTestingNotif, setIsTestingNotif] = useState(false);
+  const [isRequestingDevicePerm, setIsRequestingDevicePerm] = useState(false);
+  const [showBlockedNotifModal, setShowBlockedNotifModal] = useState(false);
+  const [devicePermFeedback, setDevicePermFeedback] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
 
-  React.useEffect(() => {
-    const syncState = () => {
-      setPermissionStatus(getNotificationPermissionStatus());
-      setNotifSettings(getNotificationSettings());
+  useEffect(() => {
+    return () => {
+      if (saveFeedbackTimerRef.current !== null) {
+        window.clearTimeout(saveFeedbackTimerRef.current);
+      }
     };
+  }, []);
+
+  useEffect(() => {
+    setDraftTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    setName(userProfile.name);
+    setSelectedMonthIdx(userProfile.monthIndex ?? 2);
+    setSelectedYear(userProfile.year || 2026);
+    setCurrencySymbol(userProfile.currencySymbol);
+  }, [userProfile.name, userProfile.monthIndex, userProfile.year, userProfile.currencySymbol]);
+
+  useEffect(() => {
+    const syncState = () => {
+      const latest = getNotificationSettings();
+      const prevSaved = savedNotifRef.current;
+      setPermissionStatus(getNotificationPermissionStatus());
+      setSavedNotifSettings(latest);
+      setNotifSettings((prevDraft) => {
+        const prevDraftAgenda = prevDraft.agendaReminders || prevDraft.agendaPreCutoffReminder;
+        const prevSavedAgenda = prevSaved.agendaReminders || prevSaved.agendaPreCutoffReminder;
+        const prevDraftCal = prevDraft.enabled && prevDraft.calendarReminders !== false;
+        const prevSavedCal = prevSaved.enabled && prevSaved.calendarReminders !== false;
+        const prevDraftHabit = prevDraft.enabled && prevDraft.habitReminders === true;
+        const prevSavedHabit = prevSaved.enabled && prevSaved.habitReminders === true;
+        const hasPendingToggle =
+          prevDraftAgenda !== prevSavedAgenda ||
+          prevDraftCal !== prevSavedCal ||
+          prevDraftHabit !== prevSavedHabit;
+        return hasPendingToggle ? prevDraft : latest;
+      });
+    };
+    syncState();
     window.addEventListener('focus', syncState);
     window.addEventListener('ascend-notification-settings-updated', syncState);
     return () => {
@@ -110,9 +204,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
   }, []);
 
-  const isAgendaNotifActive = notifSettings.enabled && (notifSettings.agendaReminders || notifSettings.agendaPreCutoffReminder);
+  useEffect(() => {
+    setGreetingSubtitle(limitToMaxWords(resolveInitialHeroSubtitle(userProfile.greetingSubtitle)));
+    setSubtitleWordLimitError(false);
+  }, [userProfile.greetingSubtitle]);
+
+  const handleGreetingSubtitleChange = (nextValue: string) => {
+    const nextWords = countWords(nextValue);
+    if (nextWords > MAX_SUBTITLE_WORDS) {
+      setSubtitleWordLimitError(true);
+      const currentWords = countWords(greetingSubtitle);
+      // Jika sudah 10 kata dan pengguna mencoba mengetik kata ke-11, tahan input tetap di 10 kata.
+      // Jika hasil tempel (paste) > 10 kata dari teks sebelumnya yang < 10 kata, pangkas ke 10 kata pertama.
+      if (currentWords >= MAX_SUBTITLE_WORDS && nextValue.length - greetingSubtitle.length <= 2) {
+        return;
+      }
+      setGreetingSubtitle(limitToMaxWords(nextValue, MAX_SUBTITLE_WORDS));
+      return;
+    }
+
+    setSubtitleWordLimitError(false);
+    setGreetingSubtitle(nextValue);
+  };
+
+  const isAgendaNotifActive = notifSettings.agendaReminders || notifSettings.agendaPreCutoffReminder;
+  const isCalendarNotifActive = notifSettings.enabled && notifSettings.calendarReminders !== false;
   const isHabitNotifActive = notifSettings.enabled && notifSettings.habitReminders === true;
-  const isTargetNotifActive = notifSettings.enabled && notifSettings.targetReminders === true;
 
   const ensureBrowserPermissionOnToggle = async (enabling: boolean) => {
     if (!enabling) return;
@@ -128,56 +245,123 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleToggleAgendaNotification = () => {
     const nextVal = !isAgendaNotifActive;
-    const saved = saveNotificationSettings({
-      ...notifSettings,
-      enabled: nextVal ? true : notifSettings.enabled,
+    setNotifSettings((prev) => ({
+      ...prev,
       agendaReminders: nextVal,
       agendaPreCutoffReminder: nextVal,
-    });
-    setNotifSettings(saved);
+    }));
   };
 
-  const handleToggleHabitNotification = async () => {
+  const handleToggleCalendarNotification = () => {
+    const nextVal = !isCalendarNotifActive;
+    setNotifSettings((prev) => ({
+      ...prev,
+      enabled: nextVal ? true : prev.enabled,
+      calendarReminders: nextVal,
+    }));
+  };
+
+  const handleToggleHabitNotification = () => {
     const nextVal = !isHabitNotifActive;
-    const saved = saveNotificationSettings({
-      ...notifSettings,
-      enabled: nextVal ? true : notifSettings.enabled,
+    setNotifSettings((prev) => ({
+      ...prev,
+      enabled: nextVal ? true : prev.enabled,
       habitReminders: nextVal,
-    });
-    setNotifSettings(saved);
-    await ensureBrowserPermissionOnToggle(nextVal);
-  };
-
-  const handleToggleTargetNotification = async () => {
-    const nextVal = !isTargetNotifActive;
-    const saved = saveNotificationSettings({
-      ...notifSettings,
-      enabled: nextVal ? true : notifSettings.enabled,
-      targetReminders: nextVal,
-    });
-    setNotifSettings(saved);
-    await ensureBrowserPermissionOnToggle(nextVal);
+    }));
   };
 
   const handleRequestPermission = async () => {
+    if (isRequestingDevicePerm) return;
     if (!isWebNotificationSupported()) {
-      setNotifFeedback(
-        isIOSNotStandalone()
-          ? 'Di iPhone/iPad, ketuk Bagikan lalu "Tambahkan ke Layar Utama" terlebih dahulu agar notifikasi aktif.'
-          : 'Browser atau lingkungan ini belum mendukung Web Notification.'
-      );
+      const msg = isIOSNotStandalone()
+        ? 'Tambahkan aplikasi ke Layar Utama untuk mengaktifkan notifikasi.'
+        : 'Browser atau perangkat ini belum mendukung notifikasi.';
+      setDevicePermFeedback({ type: 'warning', text: msg });
+      setNotifFeedback(msg);
       setTimeout(() => setNotifFeedback(null), 5000);
       return;
     }
-    const res = await requestNotificationPermission();
-    setPermissionStatus(getNotificationPermissionStatus());
-    setNotifSettings(getNotificationSettings());
-    if (res === 'granted') {
-      setNotifFeedback('Izin notifikasi perangkat aktif!');
-      setTimeout(() => setNotifFeedback(null), 3500);
-    } else if (res === 'denied') {
-      setNotifFeedback('Izin notifikasi diblokir peramban. Aktifkan lewat ikon gembok/setelan situs browser Anda.');
-      setTimeout(() => setNotifFeedback(null), 4500);
+
+    const currentPerm = getNotificationPermissionStatus();
+    if (currentPerm === 'denied') {
+      setPermissionStatus('denied');
+      setDevicePermFeedback({
+        type: 'error',
+        text: 'Izin diblokir browser. Ubah ke Izinkan melalui Setelan Situs.',
+      });
+      setNotifFeedback(NOTIFICATION_BLOCKED_GUIDE_MESSAGE);
+      setShowBlockedNotifModal(true);
+      return;
+    }
+
+    setIsRequestingDevicePerm(true);
+    setNotifFeedback(null);
+    setDevicePermFeedback(null);
+    try {
+      const res = await Notification.requestPermission().catch(() =>
+        getNotificationPermissionStatus()
+      );
+      const latestPerm = getNotificationPermissionStatus();
+      setPermissionStatus(latestPerm);
+
+      if (res === 'granted' || latestPerm === 'granted') {
+        const current = getNotificationSettings();
+        const saved = saveNotificationSettings({
+          ...current,
+          enabled: true,
+          calendarReminders: true,
+          agendaReminders: true,
+          agendaPreCutoffReminder: true,
+        });
+        setSavedNotifSettings(saved);
+        setNotifSettings(saved);
+        setDismissedPermissionPrompt(false);
+
+        const pushRes = await subscribeToWebPush({ requestPermission: false });
+        if (userProfile.reminderEnabled !== true || userProfile.notificationPermission !== 'granted') {
+          onUpdateProfile({
+            ...userProfile,
+            reminderEnabled: true,
+            notificationPermission: 'granted',
+          });
+        }
+        const successMsg =
+          pushRes.ok && pushRes.action === 'updated'
+            ? 'Langganan notifikasi perangkat berhasil diperbarui.'
+            : 'Izin notifikasi perangkat berhasil diaktifkan.';
+        setDevicePermFeedback({
+          type: pushRes.ok ? 'success' : 'warning',
+          text: successMsg,
+        });
+        setNotifFeedback(successMsg);
+        setTimeout(() => setNotifFeedback(null), 4500);
+      } else if (res === 'denied' || latestPerm === 'denied') {
+        setDevicePermFeedback({
+          type: 'error',
+          text: 'Izin diblokir browser. Ubah ke Izinkan melalui Setelan Situs.',
+        });
+        setNotifFeedback(NOTIFICATION_BLOCKED_GUIDE_MESSAGE);
+        setShowBlockedNotifModal(true);
+      } else {
+        const defaultMsg =
+          'Permintaan izin ditutup. Klik tombol ini kembali kapan saja.';
+        setDevicePermFeedback({ type: 'warning', text: defaultMsg });
+        setNotifFeedback(defaultMsg);
+        setTimeout(() => setNotifFeedback(null), 4500);
+      }
+    } catch {
+      const latestPerm = getNotificationPermissionStatus();
+      setPermissionStatus(latestPerm);
+      if (latestPerm === 'denied') {
+        setDevicePermFeedback({
+          type: 'error',
+          text: 'Izin diblokir browser. Ubah ke Izinkan melalui Setelan Situs.',
+        });
+        setNotifFeedback(NOTIFICATION_BLOCKED_GUIDE_MESSAGE);
+        setShowBlockedNotifModal(true);
+      }
+    } finally {
+      setIsRequestingDevicePerm(false);
     }
   };
 
@@ -216,40 +400,122 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const isAdmin = checkIsAdminUser(currentUser, userProfile);
 
-  const handleSave = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const daysInM = getDaysInMonth(selectedYear, selectedMonthIdx);
-    const mName = `${MONTH_NAMES_ID[selectedMonthIdx]} ${selectedYear}`;
+  const committedName = (userProfile.name || '').trim();
+  const committedSubtitle =
+    limitToMaxWords(resolveInitialHeroSubtitle(userProfile.greetingSubtitle), MAX_SUBTITLE_WORDS).trim() ||
+    DEFAULT_HERO_SUBTITLE;
+  const committedMonthIdx = userProfile.monthIndex ?? 2;
+  const committedYear = userProfile.year || 2026;
+  const committedCurrency = userProfile.currencySymbol;
 
-    onUpdateProfile({
-      ...userProfile,
-      name,
-      greetingTitle: `Selamat Datang, ${name}`,
-      greetingSubtitle,
-      monthIndex: selectedMonthIdx,
-      year: selectedYear,
-      monthName: mName,
-      totalDaysInMonth: daysInM,
-      currencySymbol,
-      streakDays: Number(streakDays) || 0,
-    });
+  const committedAgendaNotif =
+    savedNotifSettings.agendaReminders || savedNotifSettings.agendaPreCutoffReminder;
+  const committedCalendarNotif =
+    savedNotifSettings.enabled && savedNotifSettings.calendarReminders !== false;
+  const committedHabitNotif =
+    savedNotifSettings.enabled && savedNotifSettings.habitReminders === true;
 
-    setIsSavedRecently(true);
-    setTimeout(() => setIsSavedRecently(false), 3000);
-    onShowToast?.('Pengaturan berhasil diperbarui!');
+  const nextNormalizedName = name.trim();
+  const nextNormalizedSubtitle =
+    limitToMaxWords(greetingSubtitle, MAX_SUBTITLE_WORDS).trim() || DEFAULT_HERO_SUBTITLE;
+
+  const hasThemeChange = draftTheme !== theme;
+  const hasNameChange = nextNormalizedName !== committedName && (nextNormalizedName.length > 0 || committedName.length === 0);
+  const hasSubtitleChange = nextNormalizedSubtitle !== committedSubtitle;
+  const hasPeriodChange = selectedMonthIdx !== committedMonthIdx || selectedYear !== committedYear;
+  const hasCurrencyChange = currencySymbol !== committedCurrency;
+  const hasNotifChanges =
+    isAgendaNotifActive !== committedAgendaNotif ||
+    isCalendarNotifActive !== committedCalendarNotif ||
+    isHabitNotifActive !== committedHabitNotif;
+
+  const hasProfileOrPeriodChanges =
+    hasNameChange || hasSubtitleChange || hasPeriodChange || hasCurrencyChange;
+
+  const isNameInvalid = committedName.length > 0 && nextNormalizedName.length === 0;
+  const hasChanges =
+    !isNameInvalid &&
+    (hasThemeChange || hasProfileOrPeriodChanges || hasNotifChanges);
+
+  const showSaveFeedbackToast = (message: string) => {
+    setSaveFeedback({ key: Date.now(), message });
+    if (saveFeedbackTimerRef.current !== null) {
+      window.clearTimeout(saveFeedbackTimerRef.current);
+    }
+    saveFeedbackTimerRef.current = window.setTimeout(() => {
+      setSaveFeedback(null);
+    }, 3000);
   };
 
+  const handleSave = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!hasChanges) return;
+
+    if (hasThemeChange && onToggleTheme) {
+      onToggleTheme(true);
+    }
+
+    if (hasNotifChanges) {
+      const savedNotif = saveNotificationSettings({
+        ...getNotificationSettings(),
+        enabled: notifSettings.enabled,
+        agendaReminders: notifSettings.agendaReminders,
+        agendaPreCutoffReminder: notifSettings.agendaPreCutoffReminder,
+        calendarReminders: notifSettings.calendarReminders,
+        habitReminders: notifSettings.habitReminders,
+      });
+      setSavedNotifSettings(savedNotif);
+      setNotifSettings(savedNotif);
+
+      const enablingCalendarOrHabit =
+        (isCalendarNotifActive && !committedCalendarNotif) ||
+        (isHabitNotifActive && !committedHabitNotif);
+      if (enablingCalendarOrHabit) {
+        void ensureBrowserPermissionOnToggle(true);
+      }
+    }
+
+    if (hasProfileOrPeriodChanges) {
+      const daysInM = getDaysInMonth(selectedYear, selectedMonthIdx);
+      const mName = `${MONTH_NAMES_ID[selectedMonthIdx]} ${selectedYear}`;
+      const cleanName = nextNormalizedName || userProfile.name || 'Pengguna';
+
+      setName(cleanName);
+      setGreetingSubtitle(nextNormalizedSubtitle);
+      setSubtitleWordLimitError(false);
+
+      onUpdateProfile({
+        ...userProfile,
+        name: cleanName,
+        greetingTitle: `Selamat Datang, ${cleanName}`,
+        greetingSubtitle: nextNormalizedSubtitle,
+        monthIndex: selectedMonthIdx,
+        year: selectedYear,
+        monthName: mName,
+        totalDaysInMonth: daysInM,
+        currencySymbol,
+        streakDays: Number(streakDays) || 0,
+      });
+    }
+
+    showSaveFeedbackToast('Pengaturan berhasil disimpan!');
+  };
+
+  let riseStep = 0;
+  const nextRiseClass = () =>
+    prefersReducedMotion ? '' : `dashboard-rise-item dashboard-rise-${Math.min(riseStep++, 6)}`;
+
   return (
-    <div className={`w-full min-h-[calc(100vh-80px)] pb-24 md:pb-16 animate-in fade-in duration-200 ${
+    <div className={`w-full min-h-[calc(100vh-80px)] pb-24 md:pb-16 ${
       isLight ? 'bg-slate-50/60 text-slate-800' : 'bg-[#080E21] text-slate-100'
     }`}>
-      {/* 1. HEADER ATAS (STREAMLINED & RINGKAS TANPA PANAH & SUBTITLE) */}
-      <div className={`w-full relative overflow-hidden py-3.5 sm:py-4 px-4 sm:px-6 transition-colors duration-300 ${
+      {/* 1. HEADER ATAS (KONSISTEN DENGAN GAYA BERANDA: MELENGKUNG + OVERLAY) */}
+      <div className={`relative overflow-hidden mx-0 mt-3 sm:mt-4 py-3.5 sm:py-4 px-4 sm:px-6 rounded-none border-y transition-colors duration-200 text-white ${
         isLight
-          ? 'bg-gradient-to-r from-emerald-950 via-teal-900 to-emerald-900 shadow-xs'
-          : 'bg-gradient-to-r from-sky-500 via-indigo-600 to-cyan-500'
+          ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
+          : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
       }`}>
-        <div className="max-w-2xl mx-auto text-center">
+        <div className="relative z-10 max-w-2xl mx-auto text-center">
           <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
             {isAdmin ? 'Pengaturan Admin' : 'Pengaturan Pengguna'}
           </h1>
@@ -265,13 +531,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             isOpen={openSection === 'theme'}
             onToggle={() => toggleSection('theme')}
             title="Tema Tampilan Aplikasi"
+            className={nextRiseClass()}
             badge={
               <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                isLight
+                draftIsLight
                   ? 'bg-amber-100 text-amber-700 border-amber-300'
                   : 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30'
               }`}>
-                {isLight ? 'Mode Terang' : 'Mode Gelap'}
+                {draftIsLight ? 'Mode Terang' : 'Mode Gelap'}
               </span>
             }
             isLight={isLight}
@@ -279,13 +546,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => {
-                if (isLight && onToggleTheme) onToggleTheme();
-              }}
+              onClick={() => setDraftTheme('dark')}
               className={`p-4 rounded-2xl border flex items-center gap-3 transition-all cursor-pointer ${
-                !isLight
-                  ? 'bg-indigo-500/25 border-indigo-400 text-white shadow-md'
-                  : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                !draftIsLight
+                  ? isLight
+                    ? 'bg-indigo-50 border-indigo-500 text-indigo-950 shadow-md ring-1 ring-indigo-500/25'
+                    : 'bg-indigo-500/25 border-indigo-400 text-white shadow-md'
+                  : isLight
+                    ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                    : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
               }`}
             >
               <div className="w-10 h-10 rounded-xl bg-indigo-500/20 flex items-center justify-center shrink-0">
@@ -299,13 +568,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                if (!isLight && onToggleTheme) onToggleTheme();
-              }}
+              onClick={() => setDraftTheme('light')}
               className={`p-4 rounded-2xl border flex items-center gap-3 transition-all cursor-pointer ${
-                isLight
-                  ? 'bg-amber-500/20 border-amber-400 text-slate-900 shadow-md font-bold'
-                  : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
+                draftIsLight
+                  ? isLight
+                    ? 'bg-amber-500/20 border-amber-400 text-slate-900 shadow-md font-bold'
+                    : 'bg-amber-500/20 border-amber-400 text-amber-100 shadow-md font-bold'
+                  : isLight
+                    ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                    : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
               }`}
             >
               <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center shrink-0">
@@ -325,6 +596,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isOpen={openSection === 'preferences'}
           onToggle={() => toggleSection('preferences')}
           title="Preferensi Personal & Jurnal"
+          className={nextRiseClass()}
           isLight={isLight}
         >
           <div className="space-y-4">
@@ -347,6 +619,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }`}
                 />
               </div>
+            </div>
+
+            {/* Teks Motivasi / Subjudul Beranda */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="settings-greeting-subtitle"
+                  className={`block text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-white/70'}`}
+                >
+                  Teks Motivasi Beranda
+                </label>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    subtitleWordLimitError
+                      ? isLight
+                        ? 'text-rose-600'
+                        : 'text-rose-400'
+                      : isLight
+                        ? 'text-slate-500'
+                        : 'text-white/50'
+                  }`}
+                >
+                  {countWords(greetingSubtitle)}/{MAX_SUBTITLE_WORDS} kata
+                </span>
+              </div>
+              <div className="relative">
+                <Quote className={`w-4 h-4 absolute left-3.5 top-3.5 ${isLight ? 'text-slate-400' : 'text-white/40'}`} />
+                <input
+                  id="settings-greeting-subtitle"
+                  type="text"
+                  value={greetingSubtitle}
+                  onChange={(e) => handleGreetingSubtitleChange(e.target.value)}
+                  placeholder={DEFAULT_HERO_SUBTITLE}
+                  aria-invalid={subtitleWordLimitError}
+                  className={`w-full text-sm pl-10 pr-3.5 py-2.5 rounded-xl outline-hidden transition-all border ${
+                    subtitleWordLimitError
+                      ? isLight
+                        ? 'bg-rose-50/70 border-rose-500 text-slate-900 placeholder-slate-400 focus:border-rose-600'
+                        : 'bg-rose-950/20 border-rose-500 text-white placeholder-white/30 focus:border-rose-400'
+                      : isLight
+                        ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white'
+                        : 'bg-black/30 border-white/15 text-white placeholder-white/30 focus:border-indigo-400 focus:bg-white/5'
+                  }`}
+                />
+              </div>
+              {subtitleWordLimitError ? (
+                <p
+                  role="alert"
+                  className={`text-[11px] mt-1 font-semibold ${
+                    isLight ? 'text-rose-600' : 'text-rose-400'
+                  }`}
+                >
+                  Kata tidak boleh lebih dari 10 kata.
+                </p>
+              ) : (
+                <p className={`text-[11px] mt-1 ${isLight ? 'text-slate-500' : 'text-white/50'}`}>
+                  Ditampilkan di bawah nama Anda pada halaman Beranda (maks. 10 kata).
+                </p>
+              )}
             </div>
 
             {/* Mata Uang Jurnal */}
@@ -379,6 +710,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isOpen={openSection === 'period'}
           onToggle={() => toggleSection('period')}
           title="Navigasi Periode Jurnal"
+          className={nextRiseClass()}
           badge={
             <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
               isLight ? 'bg-teal-100 text-teal-800 border-teal-300' : 'bg-teal-500/20 text-teal-300 border-teal-500/30'
@@ -529,6 +861,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isOpen={openSection === 'pwa'}
           onToggle={() => toggleSection('pwa')}
           title="Logo & Pintasan Layar (PWA)"
+          className={nextRiseClass()}
           badge={
             <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
               isLight
@@ -598,6 +931,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isOpen={openSection === 'reminder'}
           onToggle={() => toggleSection('reminder')}
           title="Notifikasi & Pengingat Perangkat"
+          className={nextRiseClass()}
           badge={
             <span className={`text-[10px] px-2.5 py-0.5 rounded-full border font-bold ${
               permissionStatus === 'granted'
@@ -612,39 +946,82 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           isLight={isLight}
         >
           <div className="space-y-4">
-            {/* Status Izin & Banner Bantuan */}
-            {permissionStatus !== 'granted' && (
-              <div className={`p-4 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
-              }`}>
+            {/* Status Izin & Akses Cepat Izin Notifikasi Perangkat */}
+            <div
+              className={`p-4 rounded-2xl border text-xs flex flex-col gap-3 ${
+                permissionStatus === 'granted'
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                  : permissionStatus === 'denied'
+                  ? isLight
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-200'
+                  : isLight
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h4 className="font-bold text-sm">Izin Notifikasi Resmi Browser / HP</h4>
+                  <h4 className="font-bold text-sm">
+                    {permissionStatus === 'granted'
+                      ? 'Izin Notifikasi Perangkat Aktif'
+                      : 'Izin Notifikasi Resmi Browser / HP'}
+                  </h4>
                   <p className="mt-0.5 opacity-90">
-                    {permissionStatus === 'denied'
-                      ? 'Buka izin notifikasi peramban Anda.'
-                      : 'Aktifkan izin notifikasi perangkat Anda.'}
+                    {permissionStatus === 'granted'
+                      ? 'Notifikasi dan pengingat perangkat telah aktif.'
+                      : permissionStatus === 'denied'
+                      ? 'Notifikasi diblokir. Aktifkan melalui ikon gembok di bilah URL.'
+                      : 'Aktifkan izin notifikasi untuk menerima pengingat tepat waktu.'}
                   </p>
                 </div>
-                {permissionStatus !== 'denied' && (
-                  <button
-                    type="button"
-                    onClick={handleRequestPermission}
-                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs shrink-0 transition-colors cursor-pointer shadow-xs"
-                  >
-                    Izinkan Notifikasi Sekarang
-                  </button>
-                )}
+                <button
+                  id="btn-settings-device-notif-permission"
+                  type="button"
+                  disabled={isRequestingDevicePerm}
+                  onClick={handleRequestPermission}
+                  className={`px-4 py-2 rounded-xl font-bold text-xs shrink-0 transition-colors cursor-pointer shadow-xs disabled:opacity-60 whitespace-nowrap ${
+                    permissionStatus === 'granted'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                  }`}
+                >
+                  {isRequestingDevicePerm ? 'Memproses...' : 'Izin Notifikasi Perangkat'}
+                </button>
               </div>
-            )}
 
-            {/* SAKELAR PENGINGAT AGENDA HARIAN */}
+              {devicePermFeedback && (
+                <p
+                  role="status"
+                  className={`text-xs font-semibold pt-2 border-t leading-relaxed ${
+                    devicePermFeedback.type === 'success'
+                      ? isLight
+                        ? 'border-emerald-200 text-emerald-800'
+                        : 'border-emerald-500/25 text-emerald-300'
+                      : devicePermFeedback.type === 'error'
+                      ? isLight
+                        ? 'border-rose-200 text-rose-800'
+                        : 'border-rose-500/25 text-rose-200'
+                      : isLight
+                      ? 'border-amber-200 text-amber-900'
+                      : 'border-amber-500/25 text-amber-200'
+                  }`}
+                >
+                  {devicePermFeedback.text}
+                </p>
+              )}
+            </div>
+
+            {/* SAKELAR PENGINGAT AGENDA HARIAN (KHUSUS DALAM APP) */}
             <div className={`flex items-center justify-between gap-3 py-3 border-b ${
               isLight ? 'border-slate-100' : 'border-white/5'
             }`}>
               <div className="flex-1 min-w-0 pr-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h4 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                    Pengingat Agenda &amp; Sebelum 22.00 (Dalam Aplikasi)
+                    Pengingat Agenda &amp; Sebelum 22.00 (Khusus Dalam App)
                   </h4>
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
                     isAgendaNotifActive
@@ -658,13 +1035,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={handleToggleAgendaNotification}
-                aria-label="Aktifkan pengingat agenda harian"
+                aria-label="Aktifkan pengingat agenda harian dalam aplikasi"
                 className={`w-12 h-6 min-w-[48px] max-w-[48px] shrink-0 rounded-full transition-colors relative cursor-pointer focus:outline-none ${
                   isAgendaNotifActive ? 'bg-teal-500' : (isLight ? 'bg-slate-300' : 'bg-white/20')
                 }`}
               >
                 <span className={`w-5 h-5 rounded-full bg-white shadow-sm absolute top-0.5 left-0.5 transition-transform duration-200 ${
                   isAgendaNotifActive ? 'translate-x-6' : 'translate-x-0'
+                }`} />
+              </button>
+            </div>
+
+            {/* SAKELAR PENGINGAT AGENDA KALENDER (1 JAM SEBELUM JAM MULAI) */}
+            <div className={`flex items-center justify-between gap-3 py-3 border-b ${
+              isLight ? 'border-slate-100' : 'border-white/5'
+            }`}>
+              <div className="flex-1 min-w-0 pr-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                    Pengingat Agenda Kalender (1 Jam Sebelum Mulai)
+                  </h4>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                    isCalendarNotifActive
+                      ? 'bg-teal-500/20 text-teal-400 border border-teal-500/30'
+                      : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'
+                  }`}>
+                    {isCalendarNotifActive ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleCalendarNotification}
+                aria-label="Aktifkan pengingat agenda kalender 1 jam sebelum dimulai"
+                className={`w-12 h-6 min-w-[48px] max-w-[48px] shrink-0 rounded-full transition-colors relative cursor-pointer focus:outline-none ${
+                  isCalendarNotifActive ? 'bg-teal-500' : (isLight ? 'bg-slate-300' : 'bg-white/20')
+                }`}
+              >
+                <span className={`w-5 h-5 rounded-full bg-white shadow-sm absolute top-0.5 left-0.5 transition-transform duration-200 ${
+                  isCalendarNotifActive ? 'translate-x-6' : 'translate-x-0'
                 }`} />
               </button>
             </div>
@@ -701,60 +1110,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
 
-            {/* SAKELAR PENGINGAT TARGET */}
-            <div className={`flex items-center justify-between gap-3 py-3 border-b ${
-              isLight ? 'border-slate-100' : 'border-white/5'
-            }`}>
-              <div className="flex-1 min-w-0 pr-2">
-                <div className="flex items-center gap-2">
-                  <h4 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                    Pengingat Target &amp; Batas Hari
-                  </h4>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
-                    isTargetNotifActive
-                      ? 'bg-teal-500/20 text-teal-400 border border-teal-500/30'
-                      : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'
-                  }`}>
-                    {isTargetNotifActive ? 'Aktif' : 'Nonaktif'}
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleToggleTargetNotification}
-                aria-label="Aktifkan pengingat target"
-                className={`w-12 h-6 min-w-[48px] max-w-[48px] shrink-0 rounded-full transition-colors relative cursor-pointer focus:outline-none ${
-                  isTargetNotifActive ? 'bg-teal-500' : (isLight ? 'bg-slate-300' : 'bg-white/20')
-                }`}
-              >
-                <span className={`w-5 h-5 rounded-full bg-white shadow-sm absolute top-0.5 left-0.5 transition-transform duration-200 ${
-                  isTargetNotifActive ? 'translate-x-6' : 'translate-x-0'
-                }`} />
-              </button>
-            </div>
-
             {/* Tombol Uji Notifikasi & Status Feedback */}
-            <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs">
-                {notifFeedback && (
-                  <p className={`font-semibold ${isLight ? 'text-teal-700' : 'text-teal-300'}`}>
-                    {notifFeedback}
-                  </p>
-                )}
-              </div>
+            <div className="pt-2 flex flex-col gap-3">
+              {notifFeedback && (
+                <p className={`text-xs font-semibold ${isLight ? 'text-teal-700' : 'text-teal-300'}`}>
+                  {notifFeedback}
+                </p>
+              )}
 
-              <button
-                type="button"
-                onClick={handleTestDeviceNotification}
-                disabled={isTestingNotif}
-                className={`w-full sm:w-auto text-xs font-semibold px-4 py-2.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap ${
-                  isLight
-                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
-                    : 'bg-white/10 hover:bg-white/15 text-white border-white/15'
-                }`}
-              >
-                {isTestingNotif ? 'Mengirim Uji Coba...' : 'Uji Notifikasi Perangkat'}
-              </button>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleTestDeviceNotification}
+                  disabled={isTestingNotif}
+                  className={`w-full sm:w-auto text-xs font-semibold px-4 py-2.5 rounded-xl border transition-all cursor-pointer whitespace-nowrap ${
+                    isLight
+                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                      : 'bg-white/10 hover:bg-white/15 text-white border-white/15'
+                  }`}
+                >
+                  {isTestingNotif ? 'Mengirim Uji Coba...' : 'Uji Notifikasi Perangkat'}
+                </button>
+              </div>
             </div>
           </div>
         </AccordionSection>
@@ -766,6 +1143,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             isOpen={openSection === 'feedback'}
             onToggle={() => toggleSection('feedback')}
             title="Bintang & Saran Pengalaman"
+            className={nextRiseClass()}
             badge={
               userProfile.feedback?.rating ? (
                 <span className={`text-[10px] px-2.5 py-0.5 rounded-full border font-bold ${
@@ -809,6 +1187,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           icon={<ShieldAlert className="w-4 h-4" />}
           iconColorClass={isLight ? 'bg-red-100 text-red-600' : 'bg-red-500/20 text-red-400'}
           title="Pemberitahuan Keamanan"
+          className={nextRiseClass()}
           badge={
             <span className={`text-[10px] px-2.5 py-0.5 rounded-full border font-bold ${
               isLight ? 'bg-red-100 border-red-300 text-red-700' : 'bg-red-500/20 border-red-500/35 text-red-300'
@@ -837,30 +1216,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </AccordionSection>
 
         {/* Tombol Simpan Utama Panjang di Bawah Halaman */}
-        <div className="pt-2 pb-6">
-          <button
+        <div className={`pt-2 pb-6 ${nextRiseClass()}`}>
+          <motion.button
             type="submit"
-            onClick={handleSave}
-            className={`w-full py-3.5 px-6 rounded-xl sm:rounded-2xl font-bold text-sm sm:text-base shadow-lg transition-all active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2.5 ${
-              isSavedRecently
-                ? 'bg-emerald-500 hover:bg-emerald-600 text-white'
-                : isLight
-                  ? 'bg-gradient-to-r from-emerald-600 via-teal-700 to-emerald-800 hover:from-emerald-700 hover:to-teal-900 text-white shadow-emerald-900/20'
-                  : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 text-white shadow-emerald-900/30'
+            disabled={!hasChanges}
+            whileTap={prefersReducedMotion || !hasChanges ? undefined : { scale: 0.985 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+            }
+            className={`w-full py-3.5 px-6 rounded-xl sm:rounded-2xl font-bold text-sm sm:text-base shadow-lg transition-colors cursor-pointer flex items-center justify-center gap-2.5 will-change-transform disabled:opacity-50 disabled:cursor-not-allowed ${
+              isLight
+                ? 'bg-gradient-to-r from-emerald-600 via-teal-700 to-emerald-800 enabled:hover:from-emerald-700 enabled:hover:to-teal-900 text-white shadow-emerald-900/20'
+                : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 enabled:hover:from-emerald-500 enabled:hover:to-teal-600 text-white shadow-emerald-900/30'
             }`}
           >
-            {isSavedRecently ? (
-              <>
-                <CheckCircle2 className="w-5 h-5 text-white" />
-                <span>Pengaturan Berhasil Disimpan</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-5 h-5" />
-                <span>Simpan Pengaturan</span>
-              </>
-            )}
-          </button>
+            <Save className="w-5 h-5" />
+            <span>Simpan Pengaturan</span>
+          </motion.button>
         </div>
 
       </form>
@@ -874,6 +1248,82 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         userEmail={currentUser?.email}
         userName={userProfile.name}
       />
+
+      <BlockedNotificationGuideModal
+        isOpen={showBlockedNotifModal}
+        onClose={() => setShowBlockedNotifModal(false)}
+        theme={theme}
+      />
+
+      {/* Umpan Balik Tersimpan dari Bawah dengan Animasi Centang (Hilang setelah 3 detik) */}
+      <AnimatePresence>
+        {saveFeedback && (
+          <div className="fixed bottom-24 md:bottom-8 inset-x-4 flex justify-center pointer-events-none z-[110]">
+            <motion.div
+              key={saveFeedback.key}
+              role="status"
+              aria-live="polite"
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 24, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                prefersReducedMotion
+                  ? undefined
+                  : { opacity: 0, y: 14, scale: 0.96, transition: { duration: 0.2, ease: 'easeIn' } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+              }
+              className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl border shadow-xl will-change-[transform,opacity] ${
+                isLight
+                  ? 'bg-white border-emerald-200 text-slate-900 shadow-[0_14px_34px_-8px_rgba(3,45,34,0.22)]'
+                  : 'bg-[#101B33] border-emerald-400/35 text-white shadow-[0_16px_40px_-8px_rgba(0,0,0,0.72)]'
+              }`}
+            >
+              <motion.span
+                initial={prefersReducedMotion ? false : { scale: 0.55, opacity: 0 }}
+                animate={{ scale: [0.55, 1.15, 1], opacity: 1 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.34, ease: [0.22, 1, 0.36, 1] }
+                }
+                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 will-change-transform ${
+                  isLight
+                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/25'
+                    : 'bg-emerald-400 text-slate-950 shadow-sm shadow-emerald-400/25'
+                }`}
+              >
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <motion.path
+                    d="M5 12.5l4.5 4.5L19 7.5"
+                    initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
+                    animate={{ pathLength: 1, opacity: 1 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.32, delay: 0.1, ease: [0.22, 1, 0.36, 1] }
+                    }
+                  />
+                </svg>
+              </motion.span>
+              <span className="text-xs sm:text-sm font-bold tracking-tight">
+                {saveFeedback.message}
+              </span>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

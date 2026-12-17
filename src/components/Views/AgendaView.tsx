@@ -1,6 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Task, UserProfile } from '../../types';
 import { AgendaTable } from '../AgendaTable';
+import { UnifiedPageHeader } from '../HeaderCurveOverlay';
 import { CheckSquare, Plus, CalendarClock, Archive, BellRing } from 'lucide-react';
 import {
   getMonthClosingStatus,
@@ -31,18 +33,60 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'flagged'>('all');
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermissionStatus());
+  const [isAddButtonPopping, setIsAddButtonPopping] = useState(false);
+  const [isCloseMonthButtonPopping, setIsCloseMonthButtonPopping] = useState(false);
+  const popResetTimerRef = useRef<number | null>(null);
+  const closeMonthPopTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+      if (closeMonthPopTimerRef.current !== null) {
+        window.clearTimeout(closeMonthPopTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenAddAgenda = () => {
+    if (!prefersReducedMotion) {
+      setIsAddButtonPopping(true);
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+      popResetTimerRef.current = window.setTimeout(() => {
+        setIsAddButtonPopping(false);
+      }, 220);
+    }
+    onOpenNewEntry();
+  };
+
+  const handleOpenCloseMonth = () => {
+    if (!prefersReducedMotion) {
+      setIsCloseMonthButtonPopping(true);
+      if (closeMonthPopTimerRef.current !== null) {
+        window.clearTimeout(closeMonthPopTimerRef.current);
+      }
+      closeMonthPopTimerRef.current = window.setTimeout(() => {
+        setIsCloseMonthButtonPopping(false);
+      }, 220);
+    }
+    onOpenCloseMonthModal?.();
+  };
 
   const monthClosing = useMemo(
     () => getMonthClosingStatus(userProfile.monthName, userProfile.monthIndex, userProfile.year, tasks),
     [userProfile.monthName, userProfile.monthIndex, userProfile.year, tasks]
   );
 
-  // Picu notifikasi langsung ke HP/perangkat pengguna saat akhir bulan jika izin sudah aktif
+  // Picu notifikasi langsung ke HP/perangkat pengguna saat akhir bulan (sesuai jadwal 2 hari terakhir) jika izin sudah aktif
   useEffect(() => {
-    if (monthClosing.isEndOfMonth) {
+    if (monthClosing.isEndOfMonth && !monthClosing.isClosed) {
       void checkAndTriggerMonthClosingDeviceNotification(
         userProfile.monthName,
         userProfile.monthIndex,
@@ -50,30 +94,41 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         tasks
       );
     }
-  }, [monthClosing.isEndOfMonth, userProfile.monthName, userProfile.monthIndex, userProfile.year, tasks]);
+  }, [monthClosing.isEndOfMonth, monthClosing.isClosed, userProfile.monthName, userProfile.monthIndex, userProfile.year, tasks]);
 
   const handleEnableDeviceNotif = async () => {
     const res = await requestNotificationPermission();
     setNotifPerm(getNotificationPermissionStatus());
     if (res === 'granted') {
-      await checkAndTriggerMonthClosingDeviceNotification(
-        userProfile.monthName,
-        userProfile.monthIndex,
-        userProfile.year,
-        tasks,
-        true
-      );
+      if (!monthClosing.isClosed) {
+        await checkAndTriggerMonthClosingDeviceNotification(
+          userProfile.monthName,
+          userProfile.monthIndex,
+          userProfile.year,
+          tasks,
+          true
+        );
+      }
       onShowToast?.('Notifikasi HP diaktifkan! Pengingat akhir bulan telah dikirim ke perangkat Anda.');
     } else {
       onShowToast?.('Izin notifikasi HP ditolak atau belum diaktifkan di pengaturan browser.');
     }
   };
 
-  const filteredTasks = tasks.filter((t) => {
-    const matchesSearch = t.title.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesFilter = filterType === 'all' || (filterType === 'flagged' && t.flagged);
-    return matchesSearch && matchesFilter;
-  });
+  const filteredTasks = useMemo(
+    () =>
+      tasks.filter((t) => {
+        const matchesSearch = t.title.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchesFilter = filterType === 'all' || (filterType === 'flagged' && t.flagged);
+        return matchesSearch && matchesFilter;
+      }),
+    [tasks, searchQuery, filterType]
+  );
+
+  const flaggedTasksCount = useMemo(
+    () => tasks.filter((t) => t.flagged).length,
+    [tasks]
+  );
 
   const handleUpdateTasks = async (newFilteredTasks: Task[]): Promise<void> => {
     if (filterType === 'all' && !searchQuery.trim()) {
@@ -91,30 +146,52 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-32 md:pb-14 animate-in fade-in duration-200">
-      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4">
-        <div>
-          <h2 className={`text-2xl font-black tracking-tight flex items-center gap-2 ${isLight ? 'text-slate-950' : 'text-white'}`}>
-            <CheckSquare className="w-6 h-6 text-teal-500" />
-            Agenda & Matriks Harian
-          </h2>
-          <p className={`text-sm mt-0.5 font-semibold ${isLight ? 'text-slate-700' : 'text-white/60'}`}>
-            Kelola dan pantau seluruh agenda, rapat, dan tugas prioritas bulan {userProfile.monthName}.
-          </p>
-        </div>
-
-        <button
-          onClick={onOpenNewEntry}
-          className={`w-full sm:w-auto justify-center ${
-            isLight 
-              ? 'bg-[#003B2F] hover:bg-[#002e24]' 
-              : 'bg-gradient-to-r from-teal-600 via-emerald-600 to-teal-500 hover:from-teal-700 hover:to-emerald-700'
-          } text-white text-xs font-bold px-5 py-3 sm:py-2.5 rounded-2xl flex items-center gap-1.5 shadow-md shadow-teal-500/20 hover:shadow-lg transition-all cursor-pointer active:scale-95`}
-        >
-          <Plus className="w-4 h-4" />
-          <span>Tambah Agenda Baru</span>
-        </button>
-      </div>
+    <div className="space-y-6 pb-32 md:pb-14">
+      <UnifiedPageHeader
+        isLight={isLight}
+        idPrefix="agenda-hdr"
+        icon={<CheckSquare className="w-5 h-5 sm:w-6 sm:h-6" />}
+        title="Agenda & Matriks Harian"
+        subtitle={`Pantau agenda dan tugas ${userProfile.monthName}.`}
+        rightSlot={
+          <motion.button
+            type="button"
+            onClick={handleOpenAddAgenda}
+            whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+            }
+            className={`w-full sm:w-auto justify-center text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition-colors duration-150 cursor-pointer will-change-transform border ${
+              isLight
+                ? 'bg-white text-[#032D22] hover:bg-emerald-50 border-emerald-200/60'
+                : 'bg-teal-400 hover:bg-teal-300 text-slate-950 border-teal-300/40'
+            }`}
+          >
+            <motion.span
+              aria-hidden="true"
+              className="inline-flex items-center justify-center will-change-transform"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : isAddButtonPopping
+                  ? { scale: [1, 1.3, 1], rotate: [0, 90, 90] }
+                  : { scale: 1, rotate: 0 }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+            </motion.span>
+            <span>Tambah Agenda Baru</span>
+          </motion.button>
+        }
+      />
 
       {/* Pemberitahuan Khusus Halaman Agenda: Peringatan Akhir Bulan / Bulan Akan Tutup */}
       {monthClosing.isEndOfMonth && (
@@ -158,18 +235,42 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               </button>
             )}
             {onOpenCloseMonthModal && (
-              <button
+              <motion.button
                 type="button"
-                onClick={onOpenCloseMonthModal}
-                className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-sm ${
+                onClick={handleOpenCloseMonth}
+                whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+                }
+                className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-colors duration-150 cursor-pointer shadow-sm will-change-transform ${
                   isLight
                     ? 'bg-amber-600 hover:bg-amber-700 text-white'
                     : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
                 }`}
               >
-                <Archive className="w-3.5 h-3.5" />
+                <motion.span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center will-change-transform"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : isCloseMonthButtonPopping
+                      ? { scale: [1, 1.28, 1], rotate: [0, -8, 0] }
+                      : { scale: 1, rotate: 0 }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                </motion.span>
                 <span>Tutup Bulan & Arsip PDF</span>
-              </button>
+              </motion.button>
             )}
           </div>
         </div>
@@ -191,7 +292,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         filterType={filterType}
         onFilterTypeChange={setFilterType}
         totalTasksCount={tasks.length}
-        flaggedTasksCount={tasks.filter((t) => t.flagged).length}
+        flaggedTasksCount={flaggedTasksCount}
       />
     </div>
   );

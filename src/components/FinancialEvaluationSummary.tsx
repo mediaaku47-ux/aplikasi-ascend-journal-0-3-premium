@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { 
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { RollingCurrency, RollingNumber } from './RollingNumber';
 
 interface FinancialEvaluationSummaryProps {
   transactions: Transaction[];
@@ -124,13 +126,39 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const riseClass = (step: number) =>
+    !prefersReducedMotion ? `dashboard-rise-item dashboard-rise-${Math.min(step, 6)}` : '';
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodType>('monthly');
   const [activeChartType, setActiveChartType] = useState<'donut' | 'bar'>('donut');
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [isCloseMonthPopping, setIsCloseMonthPopping] = useState(false);
+  const closeMonthPopTimerRef = useRef<number | null>(null);
   const [lastSavedTimestamp, setLastSavedTimestamp] = useState<string | null>(() => {
     return localStorage.getItem('ascend_last_saved_summary_time');
   });
+
+  useEffect(() => {
+    return () => {
+      if (closeMonthPopTimerRef.current !== null) {
+        window.clearTimeout(closeMonthPopTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenCloseMonthWithPop = () => {
+    if (!prefersReducedMotion) {
+      setIsCloseMonthPopping(true);
+      if (closeMonthPopTimerRef.current !== null) {
+        window.clearTimeout(closeMonthPopTimerRef.current);
+      }
+      closeMonthPopTimerRef.current = window.setTimeout(() => {
+        setIsCloseMonthPopping(false);
+      }, 220);
+    }
+    onOpenCloseMonthModal?.();
+  };
 
   // 1. Perhitungan Saldo Kas & Tabungan serta Persentasenya
   const kasAmount = Math.max(0, totalBalance);
@@ -175,7 +203,10 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
 
     filteredTransactions.forEach((tx) => {
       const isExpense = tx.type === 'expense' || tx.type === 'withdrawal' || tx.type === 'savings_withdrawal';
-      const isIncome = tx.type === 'income' || tx.type === 'savings_deposit';
+      const isIncome =
+        tx.type === 'income' ||
+        tx.type === 'savings_deposit' ||
+        (tx.type === 'target_savings_deposit' && tx.fundingSource === 'external');
 
       if (isExpense) {
         expenseSum += tx.amount;
@@ -447,9 +478,9 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
   };
 
   return (
-    <div className="w-full space-y-6 transition-all duration-300 relative pt-2">
+    <div className="w-full space-y-6 relative pt-2">
       {/* HEADER RINGKASAN: Judul, Periode Filter & Tombol Aksi */}
-      <div className={`relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b ${
+      <div className={`${riseClass(0)} relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b ${
         isLight ? 'border-slate-200' : 'border-slate-800'
       }`}>
         <div className="flex items-start sm:items-center gap-3">
@@ -481,7 +512,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             <button
               type="button"
               onClick={() => setSelectedPeriod('weekly')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer ${
                 selectedPeriod === 'weekly'
                   ? isLight
                     ? 'bg-[#003B2F] text-white shadow-xs font-black'
@@ -494,7 +525,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             <button
               type="button"
               onClick={() => setSelectedPeriod('monthly')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer ${
                 selectedPeriod === 'monthly'
                   ? isLight
                     ? 'bg-[#003B2F] text-white shadow-xs font-black'
@@ -507,7 +538,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             <button
               type="button"
               onClick={() => setSelectedPeriod('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors duration-150 cursor-pointer ${
                 selectedPeriod === 'all'
                   ? isLight
                     ? 'bg-[#003B2F] text-white shadow-xs font-black'
@@ -562,19 +593,43 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             </button>
 
             {onOpenCloseMonthModal && (
-              <button
+              <motion.button
                 type="button"
-                onClick={onOpenCloseMonthModal}
+                onClick={handleOpenCloseMonthWithPop}
+                whileHover={prefersReducedMotion ? undefined : { scale: 1.03 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+                }
                 title="Tutup & Arsipkan Bulan Ini ke Cloud"
-                className={`p-2 rounded-xl border flex items-center gap-1 text-xs font-bold transition-all cursor-pointer hover:scale-105 active:scale-95 ${
+                className={`p-2 rounded-xl border flex items-center gap-1 text-xs font-bold transition-colors duration-150 cursor-pointer will-change-transform ${
                   isLight
                     ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
                     : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
                 }`}
               >
-                <Archive className="w-4 h-4 text-emerald-500" />
+                <motion.span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center will-change-transform"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : isCloseMonthPopping
+                      ? { scale: [1, 1.28, 1], rotate: [0, -8, 0] }
+                      : { scale: 1, rotate: 0 }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                >
+                  <Archive className="w-4 h-4 text-emerald-500" />
+                </motion.span>
                 <span className="hidden sm:inline">Arsipkan Bulan</span>
-              </button>
+              </motion.button>
             )}
           </div>
         </div>
@@ -593,7 +648,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
       )}
 
       {/* SEKSI 1: STATUS KONDISI SALDO SAAT INI (Total, Kas & Tabungan + Persentase) */}
-      <div className="space-y-3">
+      <div className={`${riseClass(1)} space-y-3`}>
         <div className="flex items-center justify-between">
           <h4 className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ${
             isLight ? 'text-slate-950' : 'text-slate-300'
@@ -611,7 +666,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
         {/* 3 Kartu Saldo Utama */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {/* Card Total Saldo */}
-          <div className={`p-4 rounded-2xl border relative overflow-hidden transition-all ${
+          <div className={`p-4 rounded-2xl border relative overflow-hidden transition-[background-color,border-color] duration-200 ${
             isLight 
               ? 'bg-slate-50/70 border-slate-200 shadow-xs' 
               : 'bg-[#131D31] border-slate-700/60'
@@ -629,12 +684,12 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             <div className={`text-xl sm:text-2xl font-black font-mono tracking-tight mt-1 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}>
-              {formatCurrency(combinedTotalBalance, currencySymbol)}
+              <RollingCurrency value={combinedTotalBalance} currencySymbol={currencySymbol} />
             </div>
           </div>
 
           {/* Card Saldo Kas */}
-          <div className={`p-4 rounded-2xl border transition-all ${
+          <div className={`p-4 rounded-2xl border transition-[background-color,border-color] duration-200 ${
             isLight ? 'bg-slate-50/70 border-slate-200 shadow-xs' : 'bg-[#131D31] border-slate-700/60'
           }`}>
             <div className="flex items-center justify-between">
@@ -646,18 +701,18 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
               <span className={`text-xs font-black font-mono px-2 py-0.5 rounded-lg border ${
                 isLight ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-sky-500/20 text-sky-400 border-sky-500/30'
               }`}>
-                {kasPercentage}%
+                <RollingNumber value={kasPercentage} decimals={1} suffix="%" />
               </span>
             </div>
             <div className={`text-lg sm:text-xl font-black font-mono tracking-tight mt-1 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}>
-              {formatCurrency(kasAmount, currencySymbol)}
+              <RollingCurrency value={kasAmount} currencySymbol={currencySymbol} />
             </div>
           </div>
 
           {/* Card Saldo Tabungan */}
-          <div className={`p-4 rounded-2xl border transition-all ${
+          <div className={`p-4 rounded-2xl border transition-[background-color,border-color] duration-200 ${
             isLight ? 'bg-slate-50/70 border-slate-200 shadow-xs' : 'bg-[#131D31] border-slate-700/60'
           }`}>
             <div className="flex items-center justify-between">
@@ -669,13 +724,13 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
               <span className={`text-xs font-black font-mono px-2 py-0.5 rounded-lg border ${
                 isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
               }`}>
-                {tabunganPercentage}%
+                <RollingNumber value={tabunganPercentage} decimals={1} suffix="%" />
               </span>
             </div>
             <div className={`text-lg sm:text-xl font-black font-mono tracking-tight mt-1 ${
               isLight ? 'text-slate-900' : 'text-white'
             }`}>
-              {formatCurrency(tabunganAmount, currencySymbol)}
+              <RollingCurrency value={tabunganAmount} currencySymbol={currencySymbol} />
             </div>
           </div>
         </div>
@@ -686,21 +741,21 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
         }`}>
           <div className="flex justify-between items-center text-xs font-bold">
             <span className={`flex items-center gap-1 ${isLight ? 'text-sky-950 font-black' : 'text-sky-400 font-bold'}`}>
-              Kas ({kasPercentage}%)
+              Kas (<RollingNumber value={kasPercentage} decimals={1} suffix="%" />)
             </span>
             <span className={`flex items-center gap-1 ${isLight ? 'text-emerald-950 font-black' : 'text-emerald-400 font-bold'}`}>
-              Tabungan ({tabunganPercentage}%)
+              Tabungan (<RollingNumber value={tabunganPercentage} decimals={1} suffix="%" />)
             </span>
           </div>
           <div className="w-full h-3 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden flex">
             <div 
               style={{ width: `${kasPercentage}%` }} 
-              className="h-full bg-sky-500 transition-all duration-500" 
+              className="h-full bg-sky-500 transition-[width] duration-500" 
               title={`Kas: ${kasPercentage}%`}
             />
             <div 
               style={{ width: `${tabunganPercentage}%` }} 
-              className="h-full bg-emerald-500 transition-all duration-500" 
+              className="h-full bg-emerald-500 transition-[width] duration-500" 
               title={`Tabungan: ${tabunganPercentage}%`}
             />
           </div>
@@ -708,7 +763,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
       </div>
 
       {/* SEKSI 2: ANALISIS PENGGUNAAN UANG BERDASARKAN KATEGORI & GRAFIK VISUAL */}
-      <div className="space-y-4 pt-2">
+      <div className={`${riseClass(2)} space-y-4 pt-2`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h4 className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ${
@@ -718,7 +773,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
               Rincian Penggunaan Uang Berdasarkan Kebutuhan
             </h4>
             <p className={`text-xs mt-0.5 font-semibold ${isLight ? 'text-slate-700' : 'text-slate-400'}`}>
-              Total Uang Keluar Periode Ini: <strong className={`font-mono font-black ${isLight ? 'text-rose-700' : 'text-rose-400'}`}>{formatCurrency(totalExpensePeriod, currencySymbol)}</strong>
+              Total Uang Keluar Periode Ini: <strong className={`font-mono font-black ${isLight ? 'text-rose-700' : 'text-rose-400'}`}><RollingCurrency value={totalExpensePeriod} currencySymbol={currencySymbol} /></strong>
             </p>
           </div>
 
@@ -729,7 +784,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             <button
               type="button"
               onClick={() => setActiveChartType('donut')}
-              className={`p-1.5 rounded-lg text-xs flex items-center gap-1 font-bold transition-all cursor-pointer ${
+              className={`p-1.5 rounded-lg text-xs flex items-center gap-1 font-bold transition-colors duration-150 cursor-pointer ${
                 activeChartType === 'donut'
                   ? isLight ? 'bg-white text-slate-950 shadow-xs font-black' : 'bg-teal-500 text-white shadow-xs font-black'
                   : isLight ? 'text-slate-700 hover:text-slate-950' : 'text-slate-400 hover:text-white'
@@ -742,7 +797,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
             <button
               type="button"
               onClick={() => setActiveChartType('bar')}
-              className={`p-1.5 rounded-lg text-xs flex items-center gap-1 font-bold transition-all cursor-pointer ${
+              className={`p-1.5 rounded-lg text-xs flex items-center gap-1 font-bold transition-colors duration-150 cursor-pointer ${
                 activeChartType === 'bar'
                   ? isLight ? 'bg-white text-slate-950 shadow-xs font-black' : 'bg-teal-500 text-white shadow-xs font-black'
                   : isLight ? 'text-slate-700 hover:text-slate-950' : 'text-slate-400 hover:text-white'
@@ -810,17 +865,26 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
                     <span className={`text-base sm:text-lg font-black font-mono leading-tight ${
                       isLight ? 'text-slate-950' : 'text-white'
                     }`}>
-                      {hoveredCategory
-                        ? formatCurrency(
-                            categoryBreakdown.find((c) => c.category === hoveredCategory)?.amount || 0,
-                            currencySymbol
-                          )
-                        : formatCurrency(totalExpensePeriod, currencySymbol)}
+                      <RollingCurrency
+                        value={
+                          hoveredCategory
+                            ? categoryBreakdown.find((c) => c.category === hoveredCategory)?.amount || 0
+                            : totalExpensePeriod
+                        }
+                        currencySymbol={currencySymbol}
+                      />
                     </span>
                     <span className={`text-[11px] font-black mt-0.5 ${isLight ? 'text-teal-900' : 'text-teal-400'}`}>
-                      {hoveredCategory
-                        ? `${categoryBreakdown.find((c) => c.category === hoveredCategory)?.percentage}%`
-                        : `${categoryBreakdown.length} Kategori`}
+                      {hoveredCategory ? (
+                        <RollingNumber
+                          value={categoryBreakdown.find((c) => c.category === hoveredCategory)?.percentage || 0}
+                          decimals={1}
+                          suffix="%"
+                          rollFromZeroOnMount={false}
+                        />
+                      ) : (
+                        `${categoryBreakdown.length} Kategori`
+                      )}
                     </span>
                   </div>
                 </div>
@@ -836,12 +900,14 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
                     <div key={idx} className="space-y-1">
                       <div className="flex justify-between items-center text-xs">
                         <span className={`font-bold truncate max-w-[60%] ${isLight ? 'text-slate-950' : 'text-white'}`}>{item.category}</span>
-                        <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-slate-200'}`}>{item.percentage}%</span>
+                        <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-slate-200'}`}>
+                          <RollingNumber value={item.percentage} decimals={1} suffix="%" />
+                        </span>
                       </div>
                       <div className="w-full h-2.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
                         <div
                           style={{ width: `${item.percentage}%` }}
-                          className={`h-full ${item.color.bar} transition-all duration-500`}
+                          className={`h-full ${item.color.bar} transition-[width] duration-500`}
                         />
                       </div>
                     </div>
@@ -862,7 +928,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
                     key={idx}
                     onMouseEnter={() => setHoveredCategory(item.category)}
                     onMouseLeave={() => setHoveredCategory(null)}
-                    className={`p-3.5 rounded-2xl border transition-all ${
+                    className={`p-3.5 rounded-2xl border transition-[background-color,border-color,box-shadow] duration-150 ${
                       hoveredCategory === item.category
                         ? isLight
                           ? 'bg-slate-100 border-teal-400 shadow-sm'
@@ -892,13 +958,13 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
                       {/* Nominal & Persentase */}
                       <div className="text-right shrink-0">
                         <div className={`text-xs sm:text-sm font-black font-mono ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                          {formatCurrency(item.amount, currencySymbol)}
+                          <RollingCurrency value={item.amount} currencySymbol={currencySymbol} />
                         </div>
                         <span
                           style={{ color: item.color.hex }}
                           className="text-xs font-black font-mono inline-block"
                         >
-                          {item.percentage}%
+                          <RollingNumber value={item.percentage} decimals={1} suffix="%" />
                         </span>
                       </div>
                     </div>
@@ -910,7 +976,7 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
                           width: `${item.percentage}%`,
                           backgroundColor: item.color.hex,
                         }}
-                        className="h-full rounded-full transition-all duration-500"
+                        className="h-full rounded-full transition-[width] duration-500"
                       />
                     </div>
                   </div>
@@ -922,12 +988,12 @@ export const FinancialEvaluationSummary: React.FC<FinancialEvaluationSummaryProp
       </div>
 
       {/* FOOTER INFORMASI TAMBAHAN EVALUASI */}
-      <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs ${
+      <div className={`${riseClass(3)} p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs ${
         isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-white/[0.02] border-white/10 text-slate-400'
       }`}>
         <div className="flex items-center gap-2">
           <span>
-            Pemasukan periode ini: <strong className={`font-mono font-black ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>+{formatCurrency(totalIncomePeriod, currencySymbol)}</strong> ({totalTransactionCount} transaksi)
+            Pemasukan periode ini: <strong className={`font-mono font-black ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}><RollingCurrency value={totalIncomePeriod} currencySymbol={currencySymbol} prefix="+" /></strong> ({totalTransactionCount} transaksi)
           </span>
         </div>
         <div className={`font-medium ${isLight ? 'text-slate-700' : 'text-slate-400'}`}>

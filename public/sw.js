@@ -1,5 +1,5 @@
 // Ascend Journal Service Worker for Progressive Web App (PWA)
-const CACHE_NAME = 'ascend-journal-pwa-v28';
+const CACHE_NAME = 'ascend-journal-pwa-v31';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',
@@ -90,54 +90,169 @@ self.addEventListener('fetch', (event) => {
 });
 
 // ============================================================================
-// Web Push API & Device Notifications Handling
-// Memungkinkan notifikasi muncul di HP maupun laptop meskipun halaman tidak aktif
+// Web Push API (VAPID) & Device Notifications Handling
+// Menampilkan notifikasi banner sistem meskipun aplikasi / tab ditutup
 // ============================================================================
 
+function getSafeTargetPath(rawUrl) {
+  if (typeof rawUrl !== 'string') return '/';
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      return parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch {
+    // fallback ke root
+  }
+  return '/';
+}
+
 self.addEventListener('push', (event) => {
-  let data = {};
+  let payload = {};
   if (event.data) {
     try {
-      data = event.data.json();
+      payload = event.data.json();
     } catch {
-      data = { title: 'ASCEND Journal', body: event.data.text() };
+      const textBody = event.data.text();
+      payload = {
+        title: 'Ascend Journal',
+        body: textBody || 'Anda memiliki pengingat baru.',
+      };
     }
   }
 
-  const title = data.title || 'ASCEND Reminder';
+  const title = payload.title || 'Ascend Journal';
+  const body = payload.body || payload.message || 'Pengingat agenda, kebiasaan & jurnal harian Anda.';
+  const targetPath = getSafeTargetPath(payload.url || payload.data?.url || '/');
+  const dedupKey =
+    typeof payload.dedupKey === 'string'
+      ? payload.dedupKey
+      : typeof payload.data?.dedupKey === 'string'
+      ? payload.data.dedupKey
+      : '';
+
   const options = {
-    body: data.body || 'Pengingat agenda & jurnal harian Anda.',
-    icon: data.icon || '/pwa-192x192.png',
-    badge: data.badge || '/pwa-192x192.png',
-    tag: data.tag || 'ascend-push-alert',
-    renotify: true,
-    vibrate: [200, 100, 200],
+    body,
+    icon: payload.icon || '/pwa-192x192.png',
+    badge: payload.badge || '/pwa-192x192.png',
+    image: payload.image || undefined,
+    tag: payload.tag || 'ascend-push-alert',
+    renotify: payload.renotify !== undefined ? Boolean(payload.renotify) : true,
+    requireInteraction: Boolean(payload.requireInteraction),
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : [200, 100, 200],
     data: {
-      url: data.url || '/',
-      timestamp: Date.now()
-    }
+      url: targetPath,
+      dedupKey,
+      timestamp: Date.now(),
+      ...(payload.data && typeof payload.data === 'object' ? payload.data : {}),
+    },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(title, options);
+      if (dedupKey) {
+        try {
+          const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+          for (const client of windowClients) {
+            client.postMessage({
+              type: 'ASCEND_PUSH_RECEIVED',
+              dedupKey,
+            });
+          }
+        } catch {
+          // ignore postMessage failure
+        }
+      }
+    })()
+  );
 });
 
-// Aksi ketika pengguna mengetuk/mengklik notifikasi pada sistem OS / tray HP & Laptop
+// Aksi ketika pengguna mengetuk/mengklik notifikasi pada tray HP / Desktop
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const targetPath = getSafeTargetPath(event.notification.data && event.notification.data.url);
+  const targetFullUrl = new URL(targetPath, self.location.origin).href;
+  const actionType = targetPath.includes('open=close-month')
+    ? 'close-month'
+    : targetPath.includes('open=calendar')
+    ? 'calendar'
+    : null;
 
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
-        if (client.url && 'focus' in client) {
-          return client.focus();
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.origin === self.location.origin && 'focus' in client) {
+            if (actionType) {
+              try {
+                client.postMessage({
+                  type: 'ASCEND_NOTIFICATION_ACTION',
+                  action: actionType,
+                  url: targetPath,
+                });
+              } catch {
+                // ignore postMessage failure
+              }
+              if (
+                'navigate' in client &&
+                clientUrl.pathname !== '/' &&
+                clientUrl.pathname !== '/index.html'
+              ) {
+                await client.navigate(targetFullUrl).catch(() => {});
+              }
+            } else if (
+              targetPath !== '/' &&
+              'navigate' in client &&
+              clientUrl.pathname + clientUrl.search !== targetPath
+            ) {
+              await client.navigate(targetFullUrl).catch(() => {});
+            }
+            return client.focus();
+          }
+        } catch {
+          // ignore malformed client url
         }
       }
       if (clients.openWindow) {
-        return clients.openWindow(targetUrl);
+        return clients.openWindow(targetFullUrl);
       }
+      return undefined;
     })
   );
+});
+
+// Tangani rotasi subscription Web Push otomatis oleh browser jika terjadi di latar belakang
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const appServerKey = event.oldSubscription && event.oldSubscription.options
+        ? event.oldSubscription.options.applicationServerKey
+        : null;
+      if (!appServerKey) return;
+
+      const newSub = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey,
+      });
+
+      const subJson = newSub.toJSON();
+      const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windowClients) {
+        client.postMessage({
+          type: 'PUSH_SUBSCRIPTION_CHANGED',
+          subscription: subJson,
+        });
+      }
+    } catch {
+      // ignore if user revoked permission
+    }
+  })());
 });
 
 // Menerima pesan internal dari client app untuk memicu notifikasi sistem

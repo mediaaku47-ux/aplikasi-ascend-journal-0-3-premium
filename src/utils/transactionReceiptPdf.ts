@@ -3,7 +3,7 @@ import { jsPDF } from 'jspdf';
 export interface TransactionReceiptData {
   id: string; // Internal id (tidak ditampilkan di bukti PDF sesuai permintaan)
   userName: string;
-  category: 'Tabungan' | 'Kas';
+  category: 'Tabungan' | 'Kas' | 'Tabungan Target';
   type: string;
   title: string;
   amount: number;
@@ -130,7 +130,15 @@ export function generateTransactionReceiptPDF(data: TransactionReceiptData): voi
   const details: Array<{ label: string; value: string; isBoldValue?: boolean; highlightColor?: number[] }> = [
     { label: 'Tanggal & Waktu', value: data.dateTime },
     { label: 'Nama Pengguna', value: data.userName || 'Pengguna ASCEND', isBoldValue: true },
-    { label: 'Kategori Akun', value: data.category === 'Tabungan' ? 'Tabungan Simpanan' : 'Kas Utama' },
+    {
+      label: 'Kategori Akun',
+      value:
+        data.category === 'Tabungan Target'
+          ? 'Tabungan Target'
+          : data.category === 'Tabungan'
+          ? 'Tabungan Simpanan'
+          : 'Kas Utama',
+    },
     { label: 'Jenis Transaksi', value: data.type, isBoldValue: true },
     { label: 'Keterangan / Judul', value: data.title || '-' },
     { label: 'Saldo Awal (Sebelum)', value: formatReceiptMoney(data.balanceBefore, currency) },

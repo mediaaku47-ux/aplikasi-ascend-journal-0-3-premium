@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Habit } from '../types';
-import { Plus, Check, Trash2, ChevronLeft, ChevronRight, Flame, Snowflake, Clock, Bell, BellRing } from 'lucide-react';
+import { Check, Trash2, ChevronLeft, ChevronRight, Flame, Snowflake, Clock, Bell, BellRing } from 'lucide-react';
 import { triggerConfetti } from '../utils/confetti';
 import { toISODateString, DAY_NAMES_ID, DAY_NAMES_SHORT_ID, MONTH_NAMES_SHORT_ID } from '../utils/dateUtils';
 import { 
@@ -151,14 +152,17 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
   streakDays,
   onUpdateHabits,
   onUpdateStreak,
-  onOpenNewHabitModal,
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const [showAddForm, setShowAddForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newTotalDays, setNewTotalDays] = useState(7);
   const [newColor, setNewColor] = useState('#ea580c');
+  const [streakCelebration, setStreakCelebration] = useState<{ key: number; streak: number } | null>(null);
+  const [pendingDeleteHabit, setPendingDeleteHabit] = useState<Habit | null>(null);
+  const celebrationTimerRef = useRef<number | null>(null);
 
   // State untuk mencatat minggu yang sedang dilihat per kebiasaan
   const [habitWeekMap, setHabitWeekMap] = useState<Record<string, number>>({});
@@ -172,6 +176,25 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (celebrationTimerRef.current !== null) {
+        window.clearTimeout(celebrationTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingDeleteHabit) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingDeleteHabit(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pendingDeleteHabit]);
 
   // Hitung hitung mundur (countdown) jam, menit, detik menuju jam 12 malam (24:00 / batas pergantian hari)
   const midnightToday = new Date(
@@ -306,7 +329,19 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
       return h;
     });
 
+    const updatedHabit = updated.find((h) => h.id === id);
+    const nextHabitStreak = updatedHabit ? getHabitStreakDetails(updatedHabit).currentStreak : 1;
+
     onUpdateHabits(updated);
+
+    if (celebrationTimerRef.current !== null) {
+      window.clearTimeout(celebrationTimerRef.current);
+    }
+    setStreakCelebration({ key: Date.now(), streak: Math.max(1, nextHabitStreak) });
+    celebrationTimerRef.current = window.setTimeout(() => {
+      setStreakCelebration(null);
+      celebrationTimerRef.current = null;
+    }, 3000);
 
     // Otomatis geser ke minggu berikutnya saat mencapai kelipatan 7 hari penuh (jika target > 1 minggu)
     const totalWeeks = Math.max(1, Math.ceil(targetDays / 7));
@@ -399,19 +434,6 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
           <p className={`text-xs mt-1 max-w-xs mx-auto ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
             Mulai bangun disiplin dan lacak konsistensi hari demi hari.
           </p>
-          {onOpenNewHabitModal && (
-            <button
-              onClick={onOpenNewHabitModal}
-              className={`mt-4 px-4 py-2.5 rounded-2xl text-xs font-black inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
-                isLight
-                  ? 'bg-[#003B2F] hover:bg-[#002e24] text-white shadow-[#003B2F]/20'
-                  : 'bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white shadow-teal-500/20'
-              }`}
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              <span>Tambah Kebiasaan Pertama</span>
-            </button>
-          )}
         </div>
       ) : (
         habits.map((habit) => {
@@ -568,13 +590,14 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => handleDeleteHabit(habit.id)}
+                        onClick={() => setPendingDeleteHabit(habit)}
                         className={`p-1.5 rounded-xl transition-colors cursor-pointer shrink-0 ${
                           isLight
                             ? 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
                             : 'text-white/30 hover:text-rose-400 hover:bg-white/5'
                         }`}
                         title="Hapus Kebiasaan"
+                        aria-label={`Hapus kebiasaan ${habit.title}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -834,14 +857,20 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
                     </div>
                     {/* Tombol Selesai Hari Ini (Sesuai Warna Kebiasaan) */}
                     <div className="pt-2">
-                      <button
+                      <motion.button
                         type="button"
                         disabled={isDoneToday}
+                        whileTap={prefersReducedMotion || isDoneToday ? undefined : { scale: 0.96 }}
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0 }
+                            : { type: 'spring', stiffness: 520, damping: 28 }
+                        }
                         onClick={() => handleCompleteToday(habit.id)}
-                        className={`w-full py-2.5 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all select-none shadow-md ${
+                        className={`w-full py-2.5 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors select-none shadow-md will-change-transform ${
                           isDoneToday
                             ? 'border cursor-not-allowed opacity-90 shadow-2xs'
-                            : 'cursor-pointer active:scale-[0.99] text-white'
+                            : 'cursor-pointer text-white'
                         }`}
                         style={
                           isDoneToday
@@ -869,7 +898,7 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
                         ) : (
                           <span>Tuntaskan Hari Ini</span>
                         )}
-                      </button>
+                      </motion.button>
                     </div>
                   </div>
                 </div>
@@ -954,11 +983,12 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
               </button>
               <button
                 type="submit"
+                disabled={!newTitle.trim()}
                 style={{
                   background: newColor || '#ea580c',
                   boxShadow: `0 2px 10px ${newColor}50`,
                 }}
-                className="text-xs px-4 py-2 text-white rounded-xl font-black shadow-md cursor-pointer transition-all uppercase tracking-wider"
+                className="text-xs px-4 py-2 text-white rounded-xl font-black shadow-md cursor-pointer transition-all uppercase tracking-wider disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Simpan
               </button>
@@ -966,6 +996,248 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
           </div>
         </form>
       ) : null}
+
+      {/* Umpan Balik Api Hidup + Stagger dari Bawah saat Kebiasaan Hari Ini Dituntaskan (3 Detik) */}
+      <AnimatePresence>
+        {streakCelebration && (
+          <div className="fixed bottom-24 md:bottom-8 inset-x-4 flex justify-center pointer-events-none z-[120]">
+            <motion.div
+              key={streakCelebration.key}
+              role="status"
+              aria-live="polite"
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 40, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0, transition: { duration: 0 } }
+                  : { opacity: 0, y: 32, scale: 0.95, transition: { duration: 0.24, ease: [0.4, 0, 1, 1] } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
+              }
+              className={`relative overflow-hidden flex flex-col items-center text-center px-7 py-5 rounded-[26px] border w-full max-w-[290px] sm:max-w-[310px] will-change-[transform,opacity] ${
+                isLight
+                  ? 'bg-white border-orange-200/90 text-slate-900 shadow-[0_20px_42px_-10px_rgba(234,88,12,0.26),0_8px_18px_-6px_rgba(15,23,42,0.12)]'
+                  : 'bg-[#101B33] border-orange-400/40 text-white shadow-[0_22px_48px_-10px_rgba(0,0,0,0.8),0_0_28px_-6px_rgba(249,115,22,0.3)]'
+              }`}
+            >
+              {/* Aksen Radial Hangat di Latar (GPU Friendly, Tanpa Blur Layar Penuh) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: isLight
+                    ? 'radial-gradient(circle at 50% 22%, rgba(251, 146, 60, 0.2) 0%, transparent 66%)'
+                    : 'radial-gradient(circle at 50% 22%, rgba(249, 115, 22, 0.26) 0%, transparent 68%)',
+                }}
+              />
+
+              {/* Stagger Item 1: Api Hidup Muncul dari Bawah (Scale Pop + Flicker/Pulse) */}
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 26, scale: 0.45 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 400, damping: 20, delay: 0.04 }
+                }
+                className="relative z-10 flex items-center justify-center w-16 h-16 mb-2 will-change-[transform,opacity]"
+              >
+                {/* Cincin Gelombang Pop Saat Api Muncul */}
+                {!prefersReducedMotion && (
+                  <motion.span
+                    aria-hidden="true"
+                    initial={{ scale: 0.55, opacity: 0.75 }}
+                    animate={{ scale: 1.5, opacity: 0 }}
+                    transition={{ duration: 0.65, delay: 0.08, ease: 'easeOut' }}
+                    className="absolute inset-0 rounded-full border-2 border-amber-400/70 pointer-events-none will-change-[transform,opacity]"
+                  />
+                )}
+
+                {/* Halo Denyut Api */}
+                <motion.span
+                  aria-hidden="true"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : { scale: [0.94, 1.18, 0.96], opacity: [0.55, 0.9, 0.55] }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? undefined
+                      : { duration: 1.35, repeat: Infinity, ease: 'easeInOut' }
+                  }
+                  className="absolute inset-0 rounded-full pointer-events-none will-change-[transform,opacity]"
+                  style={{
+                    background:
+                      'radial-gradient(circle, rgba(251, 146, 60, 0.48) 0%, rgba(239, 68, 68, 0.22) 52%, transparent 74%)',
+                  }}
+                />
+
+                {/* Percikan Bara Kecil Terangkat */}
+                {!prefersReducedMotion && (
+                  <>
+                    <motion.span
+                      aria-hidden="true"
+                      animate={{ y: [4, -15], x: [-2, -7], opacity: [0, 0.95, 0], scale: [0.6, 1, 0.4] }}
+                      transition={{ duration: 1.1, repeat: Infinity, ease: 'easeOut', delay: 0.14 }}
+                      className="absolute top-1.5 left-4 w-1.5 h-1.5 rounded-full bg-amber-300 pointer-events-none will-change-[transform,opacity]"
+                    />
+                    <motion.span
+                      aria-hidden="true"
+                      animate={{ y: [4, -17], x: [2, 7], opacity: [0, 0.9, 0], scale: [0.6, 1, 0.4] }}
+                      transition={{ duration: 1.2, repeat: Infinity, ease: 'easeOut', delay: 0.48 }}
+                      className="absolute top-1.5 right-4 w-1.5 h-1.5 rounded-full bg-orange-400 pointer-events-none will-change-[transform,opacity]"
+                    />
+                  </>
+                )}
+
+                {/* Ikon Api Hidup (GPU Scale Pop + Flicker/Pulse) */}
+                <motion.img
+                  src="/assets/aistudio/fire_115156_80084a82.png"
+                  alt=""
+                  aria-hidden="true"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : {
+                          scale: [1, 1.1, 0.97, 1.07, 1],
+                          y: [0, -3, 0, -2, 0],
+                          rotate: [-2, 2.5, -1.5, 2, -2],
+                        }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? undefined
+                      : { duration: 1.4, repeat: Infinity, ease: 'easeInOut', delay: 0.18 }
+                  }
+                  className="relative z-10 w-14 h-14 object-contain select-none pointer-events-none will-change-transform"
+                />
+              </motion.div>
+
+              {/* Stagger Item 2: Judul Streak Menyala */}
+              <motion.div
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 16, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 420, damping: 24, delay: 0.15 }
+                }
+                className="relative z-10 flex items-center gap-1.5 will-change-[transform,opacity]"
+              >
+                <span
+                  className={`text-base sm:text-lg font-black tracking-tight ${
+                    isLight ? 'text-orange-600' : 'text-amber-300'
+                  }`}
+                >
+                  {streakCelebration.streak} Hari Streak!
+                </span>
+              </motion.div>
+
+              {/* Stagger Item 3: Teks Persis di Bawahnya */}
+              <motion.p
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { duration: 0.24, delay: 0.25, ease: [0.22, 1, 0.36, 1] }
+                }
+                className={`relative z-10 mt-1 text-xs sm:text-sm font-extrabold tracking-wide will-change-[transform,opacity] ${
+                  isLight ? 'text-slate-700' : 'text-slate-200'
+                }`}
+              >
+                selalu konsisten
+              </motion.p>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Konfirmasi Hapus Kebiasaan */}
+      <AnimatePresence>
+        {pendingDeleteHabit && (
+          <motion.div
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
+            onClick={() => setPendingDeleteHabit(null)}
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 p-4 will-change-opacity"
+          >
+            <motion.div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="habit-delete-confirm-title"
+              aria-describedby="habit-delete-confirm-desc"
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0, transition: { duration: 0 } }
+                  : { opacity: 0, scale: 0.95, y: 12, transition: { duration: 0.16 } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+              }
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-sm rounded-3xl border p-5 sm:p-6 space-y-4 shadow-2xl will-change-[transform,opacity] ${
+                isLight
+                  ? 'bg-white border-slate-200 text-slate-900'
+                  : 'bg-[#101B33] border-slate-700/80 text-white'
+              }`}
+            >
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-500 flex items-center justify-center mx-auto">
+                <Trash2 className="w-6 h-6 stroke-[2.2]" />
+              </div>
+
+              <div className="text-center space-y-1.5">
+                <h4 id="habit-delete-confirm-title" className="text-base font-black tracking-tight">
+                  Yakin ingin menghapus?
+                </h4>
+                <p
+                  id="habit-delete-confirm-desc"
+                  className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}
+                >
+                  Apakah Anda yakin ingin menghapus kebiasaan{' '}
+                  <strong className="font-bold text-rose-500">{pendingDeleteHabit.title}</strong>?
+                  Riwayat dan streak kebiasaan ini akan ikut terhapus.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteHabit(null)}
+                  className={`flex-1 py-2.5 rounded-xl font-bold text-xs border transition-colors cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                      : 'bg-white/5 border-white/10 text-white/85 hover:bg-white/10'
+                  }`}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDeleteHabit(pendingDeleteHabit.id);
+                    setPendingDeleteHabit(null);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl font-bold text-xs bg-rose-600 hover:bg-rose-700 text-white shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Ya, Hapus</span>
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

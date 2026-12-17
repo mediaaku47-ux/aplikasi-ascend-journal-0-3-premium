@@ -1,4 +1,5 @@
 import { Task, Habit, TargetItem } from '../types';
+import { isTargetAchieved } from './targetUtils';
 
 export interface LevelDefinition {
   level: number;
@@ -234,7 +235,7 @@ export function getUserLevelProgress(
   // Momentum streak (maksimal 50 poin agar tidak mendominasi jika konsistensi rendah)
   const streakPoints = Math.min(50, Math.max(0, streakDays || 0) * 2);
   // Target tercapai (5 poin per target)
-  const completedTargetsCount = (targets || []).filter((t) => t.completed).length;
+  const completedTargetsCount = (targets || []).filter((t) => isTargetAchieved(t)).length;
   const targetsPoints = completedTargetsCount * 5;
 
   const totalPoints = tasksPoints + habitsPoints + streakPoints + targetsPoints;

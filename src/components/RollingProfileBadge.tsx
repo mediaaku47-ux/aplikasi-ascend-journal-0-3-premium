@@ -122,14 +122,14 @@ export const RollingProfileBadge: React.FC<RollingProfileBadgeProps> = ({
           : `Profil Pengguna: ${displayName} (Sentuh / Arahkan kursor untuk membuka gulungan)`
       }
       aria-label={`Profil Pengguna: ${displayName}`}
-      className={`group/avatar relative flex items-center rounded-full border cursor-pointer shrink-0 select-none transition-all duration-[850ms] ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 ${
+      className={`group/avatar relative flex items-center rounded-full border cursor-pointer shrink-0 select-none transition-[padding,background-color,border-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 ${
         isOpen ? 'pl-1 pr-3 py-1 shadow-md' : 'p-0.5 shadow-sm'
       } ${containerThemeClasses} ${className}`}
       style={{ perspective: '1000px' }}
     >
       {/* 1. Lingkaran Foto Profil / Avatar (Selalu tampil sebagai jangkar gulungan) */}
       <div
-        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden flex items-center justify-center shrink-0 border transition-all duration-500 ${avatarRingClasses} ${
+        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden flex items-center justify-center shrink-0 border transition-[transform,box-shadow,border-color] duration-300 ${avatarRingClasses} ${
           isOpen ? 'scale-105 ring-teal-400/40 shadow-xs' : 'scale-100'
         } ${
           isLight
@@ -157,7 +157,7 @@ export const RollingProfileBadge: React.FC<RollingProfileBadgeProps> = ({
 
       {/* 2. Wadah Nama Pengguna dengan Efek Membuka Gulungan Perlahan (Slow Smooth Unroll Effect) */}
       <div
-        className="overflow-hidden transition-all duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center"
+        className="overflow-hidden transition-[max-width,opacity,transform,padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] flex items-center"
         style={{
           maxWidth: isOpen ? '180px' : '0px',
           opacity: isOpen ? 1 : 0,
@@ -167,7 +167,6 @@ export const RollingProfileBadge: React.FC<RollingProfileBadgeProps> = ({
           transformOrigin: 'left center',
           paddingLeft: isOpen ? '9px' : '0px',
           paddingRight: isOpen ? '4px' : '0px',
-          filter: isOpen ? 'blur(0px)' : 'blur(1px)',
         }}
       >
         {/* Teks Nama & Indikator Aksi yang Terbuka Perlahan dan Bersih Tanpa Ikon Cahaya */}

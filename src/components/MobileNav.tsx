@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { 
   Home,
+  Bell,
   Megaphone,
   Plus,
   Settings,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { NavTab, UserProfile, AppAnnouncement } from '../types';
 import { User } from '@supabase/supabase-js';
+import { HeaderCurveOverlay } from './HeaderCurveOverlay';
 
 interface MobileNavProps {
   activeTab: NavTab;
@@ -33,6 +35,7 @@ interface MobileNavProps {
   onLogout?: () => void;
   onOpenAnnouncementsAdmin?: () => void;
   announcements?: AppAnnouncement[];
+  notificationCount?: number;
   theme?: 'dark' | 'light';
 }
 
@@ -48,11 +51,55 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   userProfile,
   onOpenAnnouncementsAdmin,
   announcements = [],
+  notificationCount = 0,
   theme = 'dark',
 }) => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
   const [isAddMenuOpen, setIsAddMenuOpen] = useState<boolean>(false);
+  const [isScrolling, setIsScrolling] = useState<boolean>(false);
+  const scrollStopTimerRef = useRef<number | null>(null);
+  const lastScrollYRef = useRef<number>(typeof window !== 'undefined' ? window.scrollY : 0);
+  const prefersReducedMotion = useReducedMotion();
   const isLight = theme === 'light';
+
+  useEffect(() => {
+    const handleScroll = () => {
+      const currentY = window.scrollY;
+      const delta = Math.abs(currentY - lastScrollYRef.current);
+      lastScrollYRef.current = currentY;
+
+      if (delta < 2) return;
+
+      setIsScrolling(true);
+      if (scrollStopTimerRef.current !== null) {
+        window.clearTimeout(scrollStopTimerRef.current);
+      }
+      scrollStopTimerRef.current = window.setTimeout(() => {
+        setIsScrolling(false);
+        scrollStopTimerRef.current = null;
+      }, 200);
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (scrollStopTimerRef.current !== null) {
+        window.clearTimeout(scrollStopTimerRef.current);
+        scrollStopTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    lastScrollYRef.current = window.scrollY;
+    setIsScrolling(false);
+    if (scrollStopTimerRef.current !== null) {
+      window.clearTimeout(scrollStopTimerRef.current);
+      scrollStopTimerRef.current = null;
+    }
+  }, [activeTab]);
+
+  const shouldHideOnScroll = isScrolling && !isAddMenuOpen && !isNotificationsOpen;
 
   const getPageTitle = (tab: NavTab) => {
     switch (tab) {
@@ -102,9 +149,10 @@ export const MobileNav: React.FC<MobileNavProps> = ({
     };
   }, []);
 
-  // Hitung pengumuman yang aktif dan belum dibaca pengguna
+  // Hitung pengumuman yang aktif dan belum dibaca serta total pemberitahuan aktif
   const activeAnnouncements = announcements.filter(a => a.isActive);
   const unreadCount = activeAnnouncements.filter(a => !readAnnouncementIds.includes(a.id)).length;
+  const hasNotificationDot = unreadCount + notificationCount > 0;
 
   // Tentukan ID item navigasi yang aktif (Setiap item memiliki halaman sendiri)
   const currentActiveId: 'home' | 'notifications' | 'add' | 'settings' | 'profile' = isAddMenuOpen
@@ -119,7 +167,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
 
   const navItems = [
     { id: 'home' as const, label: 'Beranda', icon: Home },
-    { id: 'notifications' as const, label: 'Notifikasi', icon: Megaphone },
+    { id: 'notifications' as const, label: 'Notifikasi', icon: Bell },
     { id: 'add' as const, label: 'Tambah', icon: Plus },
     { id: 'settings' as const, label: 'Pengaturan', icon: Settings },
     { id: 'profile' as const, label: 'Profil', icon: UserIcon },
@@ -211,72 +259,65 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   return (
     <>
       {/* Mobile Top App Bar (Hanya ditampilkan pada halaman sub-view selain dashboard) */}
-      <AnimatePresence>
-        {activeTab !== 'dashboard' && (
-          <motion.header
-            key="mobile-subpage-header"
-            initial={{ opacity: 0, y: -12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            style={isLight ? { backgroundColor: '#032D22', borderColor: 'rgba(45, 212, 191, 0.3)' } : { backgroundColor: '#141A2E', borderColor: 'rgba(255, 255, 255, 0.08)' }}
-            className="md:hidden border-b flex items-center justify-between w-full px-3 h-14 sticky top-0 z-20 shadow-md backdrop-blur-xl text-white"
-          >
-            {/* Sisi Kiri: Ikon panah kembali + Nama Halaman Fitur */}
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => onTabChange('dashboard')}
-                className={`p-2 rounded-xl transition-all cursor-pointer active:scale-95 flex items-center justify-center shrink-0 ${
-                  isLight
-                    ? 'text-teal-200 hover:text-white hover:bg-white/10'
-                    : 'text-slate-300 hover:text-white hover:bg-white/10'
-                }`}
-                title="Kembali ke Dashboard"
-                aria-label="Kembali ke Dashboard"
-              >
-                <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
-              </button>
+      {activeTab !== 'dashboard' && (
+        <header
+          className={`md:hidden relative overflow-hidden rounded-b-[24px] border-b flex items-center justify-between w-full px-3.5 h-14 sticky top-0 z-20 text-white transition-colors ${
+            isLight
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_24px_-10px_rgba(3,45,34,0.45)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_24px_-10px_rgba(0,0,0,0.7)]'
+          }`}
+        >
+          <HeaderCurveOverlay isLight={isLight} idPrefix="mob-sub" />
 
-              <motion.span
-                key={activeTab}
-                initial={{ opacity: 0, x: 10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                className={`text-[15px] font-semibold truncate ${
-                  isLight ? 'text-teal-50' : 'text-slate-100'
-                }`}
-              >
-                {getPageTitle(activeTab)}
-              </motion.span>
-            </div>
-          </motion.header>
-        )}
-      </AnimatePresence>
+          {/* Sisi Kiri: Ikon panah kembali + Nama Halaman Fitur */}
+          <div className="relative z-10 flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => onTabChange('dashboard')}
+              className={`p-2 rounded-xl transition-colors cursor-pointer active:scale-95 flex items-center justify-center shrink-0 ${
+                isLight
+                  ? 'text-emerald-200 hover:text-white hover:bg-white/10'
+                  : 'text-teal-200 hover:text-white hover:bg-white/10'
+              }`}
+              title="Kembali ke Dashboard"
+              aria-label="Kembali ke Dashboard"
+            >
+              <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
+            </button>
+
+            <span className="text-[15px] font-bold tracking-tight truncate text-white">
+              {getPageTitle(activeTab)}
+            </span>
+          </div>
+        </header>
+      )}
 
       {/* MENU POP-UP MELINGKAR (RADIAL ACTION MENU) */}
       <AnimatePresence>
         {isAddMenuOpen && (
           <div className="fixed inset-0 z-45 md:hidden pointer-events-none select-none">
-            {/* Backdrop Gelap dengan Efek Blur Ringan */}
+            {/* Backdrop Gelap GPU Ringan Tanpa Blur Berat */}
             <motion.div
-              initial={{ opacity: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
               onClick={() => setIsAddMenuOpen(false)}
-              className="absolute inset-0 bg-black/60 backdrop-blur-xs pointer-events-auto cursor-pointer"
+              className="absolute inset-0 bg-slate-950/70 pointer-events-auto cursor-pointer will-change-[opacity]"
             />
 
-            {/* Radial Menu Hub - Berpusat tepat di atas tombol aksi utama (+) */}
-            <div className="absolute bottom-[66px] left-1/2 -translate-x-1/2 pointer-events-none z-50">
+            {/* Radial Menu Hub - Berpusat tepat di atas Floating Pill Navigation Bar */}
+            <div className="absolute bottom-[90px] left-1/2 -translate-x-1/2 pointer-events-none z-50">
               {/* Soft Radial Ambient Glow */}
               <motion.div
-                initial={{ opacity: 0, scale: 0.5 }}
+                initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.55 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.5 }}
-                transition={{ duration: 0.22 }}
-                className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full bg-emerald-500/15 blur-2xl pointer-events-none"
+                exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.55 }}
+                transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full pointer-events-none will-change-[transform,opacity]"
+                style={{
+                  background: 'radial-gradient(circle, rgba(16, 185, 129, 0.22) 0%, rgba(16, 185, 129, 0.06) 50%, transparent 72%)',
+                }}
               />
 
               {/* Faint Dotted Radial Arc Line */}
@@ -360,175 +401,181 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         )}
       </AnimatePresence>
 
-      {/* BILAH NAVIGASI BAWAH (100% Bersatu dengan Layar HP di Bagian Bawah) */}
-      <nav 
+      {/* FLOATING PILL NAVIGATION BAR (Kapsul Melayang dengan Pill Highlight) */}
+      <nav
         aria-label="Navigasi Bawah Mobile"
-        className={`md:hidden fixed bottom-0 inset-x-0 w-full select-none overflow-visible ${
+        className={`md:hidden fixed bottom-3 sm:bottom-4 inset-x-3 sm:inset-x-4 max-w-[440px] mx-auto select-none pointer-events-none ${
           isAddMenuOpen ? 'z-50' : 'z-40'
         }`}
       >
-        <div 
-          className="relative h-[68px] w-full px-2 flex items-center justify-around overflow-visible backdrop-blur-2xl border-t"
-          style={isLight ? {
-            background: 'linear-gradient(180deg, #032D22 0%, #04382B 100%)',
-            boxShadow: '0 -4px 20px rgba(3, 45, 34, 0.25)',
-            borderColor: 'rgba(45, 212, 191, 0.35)',
-          } : {
-            background: 'linear-gradient(180deg, rgba(14, 20, 30, 0.98) 0%, rgba(10, 14, 22, 0.98) 100%)',
-            boxShadow: '0 -8px 30px rgba(0, 0, 0, 0.65)',
-            borderColor: 'rgba(255, 255, 255, 0.1)',
-          }}
+        <motion.div
+          initial={false}
+          animate={
+            prefersReducedMotion
+              ? { y: 0, opacity: shouldHideOnScroll ? 0 : 1 }
+              : { y: shouldHideOnScroll ? 96 : 0, opacity: shouldHideOnScroll ? 0 : 1 }
+          }
+          transition={
+            prefersReducedMotion
+              ? { duration: 0 }
+              : {
+                  duration: shouldHideOnScroll ? 0.2 : 0.26,
+                  ease: [0.22, 1, 0.36, 1],
+                }
+          }
+          className={`${
+            shouldHideOnScroll ? 'pointer-events-none' : 'pointer-events-auto'
+          } relative h-[64px] w-full rounded-full px-1.5 sm:px-2 flex items-center justify-between gap-0.5 sm:gap-1 border transition-colors duration-200 will-change-[transform,opacity] ${
+            isLight
+              ? 'bg-gradient-to-b from-[#032D22] to-[#04382B] border-teal-400/30 shadow-[0_14px_34px_-8px_rgba(3,45,34,0.42),0_4px_12px_rgba(3,45,34,0.18)]'
+              : 'bg-gradient-to-b from-[#141A2E] to-[#0E141E] border-[#263449] shadow-[0_14px_36px_-8px_rgba(0,0,0,0.78),0_2px_12px_rgba(17,24,39,0.55)]'
+          }`}
         >
           {navItems.map((item) => {
             const isActive = currentActiveId === item.id;
             const Icon = item.icon;
+            const displayLabel = item.id === 'add' && isAddMenuOpen ? 'Tutup' : item.label;
 
-            // Tombol Tambah (+) Melayang di Tengah (Model Squircle Berlapis Glossy)
-            if (item.id === 'add') {
-              return (
-                <button
-                  key={item.id}
-                  id={`mobile-nav-${item.id}`}
-                  onClick={() => handleItemClick(item.id)}
-                  aria-label={isAddMenuOpen ? 'Tutup Pilihan Tambah' : item.label}
-                  className="relative flex-1 h-full flex flex-col items-center justify-center cursor-pointer focus:outline-none transition-all group overflow-visible z-50"
-                >
-                  <motion.div
-                    animate={{
-                      scale: isAddMenuOpen ? 0.94 : 1,
-                      y: isAddMenuOpen ? 1 : 0,
-                    }}
-                    whileHover={{ scale: 1.05, y: -1 }}
-                    whileTap={{ scale: 0.92 }}
-                    transition={{ type: 'spring', damping: 20, stiffness: 320 }}
-                    style={{
-                      background: isAddMenuOpen
-                        ? 'linear-gradient(145deg, #115E59 0%, #073228 100%)'
-                        : 'linear-gradient(145deg, #5EEAD4 0%, #26A69A 45%, #0D6E5D 100%)',
-                      boxShadow: isAddMenuOpen
-                        ? '0 4px 14px rgba(7, 50, 40, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25)'
-                        : '0 8px 20px -4px rgba(38, 166, 154, 0.55), 0 3px 8px rgba(0, 0, 0, 0.28), inset 0 1.5px 0 rgba(255, 255, 255, 0.55)',
-                    }}
-                    className={`relative w-[52px] h-[52px] -mt-6 rounded-full flex items-center justify-center overflow-hidden border border-white/40 ring-4 ${
-                      isLight ? 'ring-[#032D22]' : 'ring-[#0B0E14]'
-                    } cursor-pointer`}
-                  >
-                    {/* Kilau Kaca Halus di Bagian Atas */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-0 h-1/2 rounded-t-full"
-                      style={{
-                        background:
-                          'linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.04) 100%)',
-                      }}
-                    />
-                    <motion.div
-                      animate={{ rotate: isAddMenuOpen ? 45 : 0 }}
-                      transition={{ type: 'spring', damping: 18, stiffness: 320 }}
-                      className="relative z-10 flex items-center justify-center"
-                    >
-                      <Plus className="w-6 h-6 text-white stroke-[2.75] drop-shadow-xs" />
-                    </motion.div>
-                  </motion.div>
-                  <span
-                    className="text-[#2DD4BF] text-[10.5px] tracking-tight text-center mt-1 font-semibold transition-colors"
-                    style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600 }}
-                  >
-                    {isAddMenuOpen ? 'Tutup' : 'Tambah'}
-                  </span>
-                </button>
-              );
-            }
-
-            // Menu Lain: Beranda, Notifikasi, Pengaturan, Profil
             return (
-              <button
+              <motion.button
                 key={item.id}
+                type="button"
                 id={`mobile-nav-${item.id}`}
+                layout={!prefersReducedMotion ? 'position' : false}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 460, damping: 34 }
+                }
                 onClick={() => handleItemClick(item.id)}
-                aria-label={item.label}
-                className="relative flex-1 h-full flex flex-col items-center justify-center cursor-pointer focus:outline-none transition-all group overflow-visible"
+                aria-label={
+                  item.id === 'add' && isAddMenuOpen
+                    ? 'Tutup Pilihan Tambah'
+                    : item.id === 'notifications' && hasNotificationDot
+                    ? `${item.label} (ada pemberitahuan)`
+                    : item.label
+                }
+                aria-current={isActive && item.id !== 'add' ? 'page' : undefined}
+                aria-expanded={item.id === 'add' ? isAddMenuOpen : undefined}
+                className={`relative min-h-[46px] rounded-full flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                  isLight ? 'focus-visible:ring-[#2DD4BF]' : 'focus-visible:ring-cyan-400'
+                } transition-colors duration-200 group ${
+                  isActive
+                    ? 'shrink-0 px-3 sm:px-3.5 py-2.5'
+                    : 'flex-1 min-w-0 px-1 py-1.5'
+                }`}
               >
-                {/* Indikator Garis Atas Bergeser Halus (Sliding Top Active Bar) */}
+                {/* Kapsul Sorotan Aktif (Inner Pill Highlight) */}
                 {isActive && (
                   <motion.span
-                    layoutId="mobile-nav-active-bar"
-                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute top-0 w-9 h-[3px] rounded-b-full bg-[#2DD4BF] shadow-[0_2px_12px_rgba(45,212,191,0.85)] pointer-events-none"
+                    layoutId="mobile-nav-active-pill"
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 460, damping: 34 }
+                    }
+                    className={`absolute inset-0 rounded-full border pointer-events-none ${
+                      isLight
+                        ? 'bg-[#2DD4BF]/18 border-[#2DD4BF]/35'
+                        : 'bg-cyan-400/18 border-cyan-400/35'
+                    }`}
                   />
                 )}
 
-                <div className="flex flex-col items-center justify-center py-1 transition-transform group-active:scale-90">
-                  <div className="relative px-3.5 py-1 flex items-center justify-center">
-                    {/* Pill Latar Belakang Bergeser (Morphing Active Pill) */}
-                    {isActive && (
-                      <motion.span
-                        layoutId="mobile-nav-active-pill"
-                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-xl bg-[#2DD4BF]/15 border border-[#2DD4BF]/30 pointer-events-none"
-                      />
-                    )}
-
-                    <motion.div
-                      animate={{
-                        scale: isActive ? 1.12 : 1,
-                        y: isActive ? -1 : 0,
-                      }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                      className="relative z-10"
-                    >
-                      <Icon 
-                        className={`w-5 h-5 transition-colors duration-200 ${
-                          isActive 
-                            ? 'text-[#2DD4BF] stroke-[2.4]' 
-                            : (isLight ? 'text-teal-100 stroke-[1.8] group-hover:text-white' : 'text-slate-200 stroke-[1.8] group-hover:text-white')
-                        }`} 
-                      />
-                      {item.id === 'notifications' && unreadCount > 0 && (
-                        <span 
-                          className={`absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white font-black text-[9px] leading-none flex items-center justify-center shadow-xs border ${
-                            isLight ? 'border-[#032D22]' : 'border-[#0E141E]'
-                          } animate-in zoom-in-75 duration-150`}
-                        >
-                          {unreadCount > 99 ? '99+' : unreadCount}
-                        </span>
-                      )}
-                    </motion.div>
-                  </div>
-
-                  <motion.span 
-                    animate={{
-                      scale: isActive ? 1.03 : 1,
-                      opacity: isActive ? 1 : 0.85,
-                    }}
-                    transition={{ duration: 0.18 }}
-                    className={`text-[10.5px] tracking-tight text-center mt-0.5 transition-colors duration-200 font-semibold ${
-                      isActive 
-                        ? 'text-[#2DD4BF]' 
-                        : (isLight ? 'text-teal-100 group-hover:text-white' : 'text-slate-200 group-hover:text-white')
-                    }`}
-                    style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600 }}
+                {isActive ? (
+                  /* Tab Aktif: Ikon menonjol di kiri + Teks label sejajar horizontal di kanan */
+                  <motion.span
+                    key={`active-${item.id}`}
+                    initial={prefersReducedMotion ? false : { opacity: 0.75, scale: 0.94 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.18, ease: [0.16, 1, 0.3, 1] }
+                    }
+                    className="relative z-10 flex flex-row items-center justify-center gap-1.5"
                   >
-                    {item.label}
+                    <span className="relative flex items-center justify-center shrink-0">
+                      <Icon
+                        className={`w-[20px] h-[20px] stroke-[2.55] transition-transform duration-200 ${
+                          item.id === 'add' && isAddMenuOpen ? 'rotate-45' : ''
+                        } ${
+                          isLight
+                            ? 'text-[#5EEAD4] drop-shadow-[0_1px_6px_rgba(94,234,212,0.4)]'
+                            : 'text-cyan-300 drop-shadow-[0_1px_8px_rgba(103,232,249,0.45)]'
+                        }`}
+                      />
+                      {item.id === 'notifications' && hasNotificationDot && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 ${
+                            prefersReducedMotion ? '' : 'animate-pulse'
+                          } ring-2 shadow-[0_0_6px_rgba(244,63,94,0.65)] ${
+                            isLight ? 'ring-[#0A473A]' : 'ring-[#162C46]'
+                          }`}
+                        />
+                      )}
+                    </span>
+                    <span
+                      className={`text-[11px] sm:text-xs font-bold leading-none tracking-tight whitespace-nowrap ${
+                        isLight ? 'text-[#5EEAD4]' : 'text-cyan-200'
+                      }`}
+                    >
+                      {displayLabel}
+                    </span>
                   </motion.span>
-                </div>
-              </button>
+                ) : (
+                  /* Tab Tidak Aktif: Susunan vertikal (ikon lebih menonjol/tebal di atas, teks label kecil di bawah) tanpa kapsul */
+                  <span className="relative z-10 flex flex-col items-center justify-center gap-0.5 transition-transform duration-150 group-active:scale-95">
+                    <span className="relative flex items-center justify-center">
+                      <Icon
+                        className={`w-[21px] h-[21px] stroke-[2.25] transition-colors duration-200 ${
+                          isLight
+                            ? 'text-teal-50/90 group-hover:text-white'
+                            : 'text-slate-200/90 group-hover:text-white'
+                        }`}
+                      />
+                      {item.id === 'notifications' && hasNotificationDot && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ${
+                            prefersReducedMotion ? '' : 'animate-pulse'
+                          } ring-2 shadow-[0_0_8px_rgba(244,63,94,0.7)] ${
+                            isLight ? 'ring-[#032D22]' : 'ring-[#141A2E]'
+                          }`}
+                        />
+                      )}
+                    </span>
+                    <span
+                      className={`text-[9.5px] sm:text-[10.5px] font-medium leading-none tracking-tight whitespace-nowrap transition-colors duration-200 ${
+                        isLight
+                          ? 'text-teal-100/80 group-hover:text-white'
+                          : 'text-slate-300/85 group-hover:text-white'
+                      }`}
+                    >
+                      {displayLabel}
+                    </span>
+                  </span>
+                )}
+              </motion.button>
             );
           })}
-        </div>
+        </motion.div>
       </nav>
 
       {/* DRAWER / BOTTOM SHEET PEMBERITAHUAN & NOTIFIKASI MOBILE */}
       <AnimatePresence>
         {isNotificationsOpen && (
           <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end">
-            {/* Backdrop Gelap dengan Efek Blur */}
+            {/* Backdrop Gelap GPU Ringan */}
             <motion.div
-              initial={{ opacity: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+              transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
               onClick={() => setIsNotificationsOpen(false)}
-              className="absolute inset-0 bg-black/65 backdrop-blur-xs"
+              className="absolute inset-0 bg-slate-950/70 will-change-[opacity]"
             />
 
             {/* Kontainer Lembar Bawah (Bottom Sheet) */}

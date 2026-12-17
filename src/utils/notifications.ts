@@ -1,6 +1,30 @@
 // Utilitas Notifikasi Pengingat Perangkat (HP / Laptop Web Push Notification)
 // Mematuhi izin resmi browser/OS, mendukung pengingat agenda sebelum 22.00 dan pengingat jurnal
-import { Habit, Task, TargetItem } from '../types';
+import { CalendarEvent, Habit, Task } from '../types';
+import { dbService } from '../lib/supabaseService';
+import {
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+  getActiveWebPushStatus,
+  sendServerPushTestNotification,
+  checkServerPushConnection,
+  syncPushPreferencesToServer,
+  broadcastAnnouncementWebPush,
+  isWebPushSupported,
+  registerPushServiceWorker,
+} from './pushNotifications';
+
+export {
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+  getActiveWebPushStatus,
+  sendServerPushTestNotification,
+  checkServerPushConnection,
+  syncPushPreferencesToServer,
+  broadcastAnnouncementWebPush,
+  isWebPushSupported,
+  registerPushServiceWorker,
+};
 
 export interface JournalDeadlineStatus {
   isApproaching: boolean;       // 20 menit sebelum 22:30 (antara 22:10 sampai 22:30)
@@ -13,14 +37,14 @@ export interface JournalDeadlineStatus {
 
 export interface DeviceNotificationSettings {
   enabled: boolean;                  // Master switch notifikasi perangkat
-  agendaReminders: boolean;          // Pengingat agenda harian
-  agendaPreCutoffReminder: boolean;  // Pengingat selesaikan agenda sebelum pukul 22.00
+  agendaReminders: boolean;          // Pengingat agenda harian (khusus dalam app)
+  agendaPreCutoffReminder: boolean;  // Pengingat selesaikan agenda sebelum pukul 22.00 (khusus dalam app)
   agendaReminderHour: number;        // Jam pengingat agenda sebelum 22.00 (default 21:00 WIB)
+  calendarReminders: boolean;        // Pengingat agenda kalender 1 jam sebelum jam dimulai (perangkat & push)
   journalReminders: boolean;         // Pengingat pengisian jurnal harian
   journalWarningMinutes: number;     // Menit peringatan sebelum batas (default 20 menit)
   habitReminders: boolean;           // Pengingat rutinitas kebiasaan harian
   habitReminderHour: number;         // Jam pengingat kebiasaan (default 20:00 WIB)
-  targetReminders: boolean;          // Pengingat target batas hari tertentu
 }
 
 const DEFAULT_NOTIFICATION_SETTINGS: DeviceNotificationSettings = {
@@ -28,11 +52,11 @@ const DEFAULT_NOTIFICATION_SETTINGS: DeviceNotificationSettings = {
   agendaReminders: true,
   agendaPreCutoffReminder: true,
   agendaReminderHour: 21, // Pukul 21:00 WIB (sebelum batas malam 22.00)
+  calendarReminders: true, // Pengingat perangkat 1 jam sebelum jadwal kalender dimulai
   journalReminders: false, // Dinonaktifkan sesuai permintaan pengguna
   journalWarningMinutes: 20,
   habitReminders: false, // Dimatikan default untuk pengguna baru; diaktifkan oleh pengguna sendiri
   habitReminderHour: 20, // Pukul 20:00 WIB
-  targetReminders: false, // Dimatikan default untuk pengguna baru; diaktifkan oleh pengguna sendiri
 };
 
 const SETTINGS_STORAGE_KEY = 'ascend_device_notification_settings';
@@ -111,7 +135,7 @@ export function getNotificationSettings(): DeviceNotificationSettings {
 }
 
 /**
- * Simpan preferensi notifikasi ke LocalStorage
+ * Simpan preferensi notifikasi ke LocalStorage & sinkronkan ke server untuk penjadwal push background
  */
 export function saveNotificationSettings(settings: Partial<DeviceNotificationSettings>): DeviceNotificationSettings {
   if (typeof window === 'undefined') return DEFAULT_NOTIFICATION_SETTINGS;
@@ -120,11 +144,15 @@ export function saveNotificationSettings(settings: Partial<DeviceNotificationSet
     const updated = { ...current, ...settings };
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
     window.dispatchEvent(new Event('ascend-notification-settings-updated'));
+    void syncPushPreferencesToServer(updated);
     return updated;
   } catch {
     return DEFAULT_NOTIFICATION_SETTINGS;
   }
 }
+
+export const NOTIFICATION_BLOCKED_GUIDE_MESSAGE =
+  "Notifikasi saat ini diblokir oleh browser. Silakan buka Setelan Situs di ikon gembok bilah alamat URL Anda, ubah Notifikasi menjadi 'Izinkan', lalu coba klik tombol ini kembali.";
 
 /**
  * Meminta izin Web Notification dari pengguna secara resmi (Notification.requestPermission())
@@ -133,23 +161,29 @@ export function saveNotificationSettings(settings: Partial<DeviceNotificationSet
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
   if (!isWebNotificationSupported()) return 'denied';
   try {
+    if (Notification.permission === 'denied') {
+      return 'denied';
+    }
     const permission = await Notification.requestPermission();
     if (permission === 'granted') {
       setDismissedPermissionPrompt(false);
       const current = getNotificationSettings();
-      // Pastikan master switch aktif kembali jika pengguna sebelumnya melewati onboarding
-      if (!current.enabled) {
+      // Pastikan master switch & pengingat kalender aktif kembali jika pengguna sebelumnya melewati onboarding
+      if (!current.enabled || current.calendarReminders === false) {
         saveNotificationSettings({
           enabled: true,
+          calendarReminders: true,
           agendaReminders: true,
           agendaPreCutoffReminder: true,
         });
       }
+      // Otomatis daftarkan/perbarui langganan Web Push ke Service Worker & Supabase
+      void subscribeToWebPush({ requestPermission: false });
     }
     return permission;
   } catch (e) {
     console.warn('Gagal meminta izin notifikasi peramban:', e);
-    return 'denied';
+    return getNotificationPermissionStatus() === 'granted' ? 'granted' : 'denied';
   }
 }
 
@@ -203,10 +237,16 @@ export async function sendDeviceNotification(
 
   // 2. Fallback ke window.Notification langsung (Laptop / Desktop / Preview iframe)
   try {
+    const onClickUrl = options?.onClickUrl || '/';
     const notif = new Notification(title, notificationOptions);
     notif.onclick = () => {
       try {
         window.focus();
+        if (onClickUrl.includes('open=close-month')) {
+          window.dispatchEvent(new CustomEvent('ascend-notification-open-close-month'));
+        } else if (onClickUrl.includes('open=calendar')) {
+          window.dispatchEvent(new CustomEvent('ascend-notification-open-calendar'));
+        }
         notif.close();
       } catch {}
     };
@@ -353,7 +393,7 @@ export interface InAppAgendaReminder {
  */
 export function triggerPre22AgendaReminder(pendingCount: number, taskSample?: string): InAppAgendaReminder | null {
   const settings = getNotificationSettings();
-  if (!settings.enabled || !settings.agendaPreCutoffReminder) return null;
+  if (!settings.agendaPreCutoffReminder) return null;
 
   const todayStr = getTodayDateString();
   try {
@@ -383,7 +423,7 @@ export function triggerPre22AgendaReminder(pendingCount: number, taskSample?: st
  */
 export function triggerAgendaReminder(pendingCount: number, taskSample?: string): InAppAgendaReminder | null {
   const settings = getNotificationSettings();
-  if (!settings.enabled || !settings.agendaReminders) return null;
+  if (!settings.agendaReminders) return null;
 
   const todayStr = getTodayDateString();
   try {
@@ -414,7 +454,7 @@ export function triggerAgendaReminder(pendingCount: number, taskSample?: string)
 export function checkAllAgendasForReminders(tasks: Task[], targetDay?: number): InAppAgendaReminder | null {
   if (!tasks || !Array.isArray(tasks) || tasks.length === 0) return null;
   const settings = getNotificationSettings();
-  if (!settings.enabled) return null;
+  if (!settings.agendaReminders && !settings.agendaPreCutoffReminder) return null;
 
   const now = new Date();
   const todayStr = getTodayDateString(now);
@@ -624,11 +664,97 @@ export async function sendHabitTestNotification(habitTitle: string, countdownDet
   });
 }
 
+export const CLOSED_MONTHS_STORAGE_KEY = 'ascend_closed_month_keys';
+
+export function getMonthPeriodKey(year: number, monthIndex: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+}
+
+export function getClosedMonthKeys(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CLOSED_MONTHS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (item): item is string => typeof item === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(item)
+    );
+    return Array.from(new Set(valid)).slice(-24);
+  } catch {
+    return [];
+  }
+}
+
+export function isMonthAlreadyClosed(year: number, monthIndex: number): boolean {
+  const key = getMonthPeriodKey(year, monthIndex);
+  return getClosedMonthKeys().includes(key);
+}
+
+export function markMonthAsClosed(year: number, monthIndex: number): string[] {
+  if (typeof window === 'undefined') return [];
+  const nextKeys = getClosedMonthKeys();
+  const closedKey = getMonthPeriodKey(year, monthIndex);
+  if (!nextKeys.includes(closedKey)) {
+    nextKeys.push(closedKey);
+  }
+
+  const trimmed = nextKeys.slice(-24);
+  try {
+    localStorage.setItem(CLOSED_MONTHS_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {}
+
+  try {
+    window.dispatchEvent(new Event('ascend-month-closed-updated'));
+  } catch {}
+
+  void syncPushPreferencesToServer();
+  return trimmed;
+}
+
+export function isCalendarEventFromEndedOrClosedMonth(
+  eventDate?: string,
+  closedMonthKeys: string[] = getClosedMonthKeys(),
+  now: Date = new Date()
+): boolean {
+  const monthKey = (eventDate || '').trim().slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+    return false;
+  }
+  const currentMonthKey = getMonthPeriodKey(now.getFullYear(), now.getMonth());
+  if (monthKey < currentMonthKey) {
+    return true;
+  }
+  return closedMonthKeys.includes(monthKey);
+}
+
+export function splitExpiredAndActiveCalendarEvents<T extends { date?: string }>(
+  events: T[],
+  closedMonthKeys: string[] = getClosedMonthKeys(),
+  now: Date = new Date()
+): { activeEvents: T[]; removedEvents: T[] } {
+  const activeEvents: T[] = [];
+  const removedEvents: T[] = [];
+
+  for (const ev of events) {
+    if (isCalendarEventFromEndedOrClosedMonth(ev?.date, closedMonthKeys, now)) {
+      removedEvents.push(ev);
+    } else {
+      activeEvents.push(ev);
+    }
+  }
+
+  return { activeEvents, removedEvents };
+}
+
 export interface MonthClosingStatus {
   isEndOfMonth: boolean;
   isPastDue: boolean;
   isLastDay: boolean;
   isMonthFull: boolean;
+  isCurrentActiveMonth: boolean;
+  isClosed: boolean;
+  scheduledSlot: 'day1' | 'day2' | null;
   daysRemaining: number;
   totalDaysInMonth: number;
   monthName: string;
@@ -644,15 +770,19 @@ const MONTH_NAMES_ID = [
 ];
 
 /**
- * Periksa apakah saat ini sudah memasuki akhir bulan (H-2 sampai Hari Terakhir),
- * melewati pergantian bulan kalender, atau seluruh hari pada agenda bulan berjalan sudah terisi penuh.
+ * Periksa status tutup bulan:
+ * - Pengingat otomatis perangkat/push hanya muncul 2 kali pada 2 hari terakhir bulan berjalan:
+ *   1) Hari Pertama (daysRemaining === 1) pukul 12.00 siang
+ *   2) Hari Kedua (daysRemaining === 0 / hari terakhir) pukul 19.00 malam
+ * - Berhenti otomatis jika pengguna sudah menutup bulan (Tutup Bulan).
  */
 export function getMonthClosingStatus(
   monthName?: string,
   monthIndex?: number,
   year?: number,
   tasks: Task[] = [],
-  now: Date = new Date()
+  now: Date = new Date(),
+  isClosedOverride?: boolean
 ): MonthClosingStatus {
   const activeMonthIndex = typeof monthIndex === 'number' ? monthIndex : now.getMonth();
   const activeYear = typeof year === 'number' ? year : now.getFullYear();
@@ -662,12 +792,25 @@ export function getMonthClosingStatus(
   const realYear = now.getFullYear();
   const realMonth = now.getMonth();
   const realDay = now.getDate();
+  const realHour = now.getHours();
+
+  const isFutureActiveMonth =
+    activeYear > realYear ||
+    (activeYear === realYear && activeMonthIndex > realMonth);
+
+  const isClosed =
+    Boolean(isClosedOverride) ||
+    isFutureActiveMonth ||
+    isMonthAlreadyClosed(activeYear, activeMonthIndex);
 
   const isPastDue =
-    activeYear < realYear ||
-    (activeYear === realYear && activeMonthIndex < realMonth);
+    !isClosed &&
+    (activeYear < realYear ||
+      (activeYear === realYear && activeMonthIndex < realMonth));
 
-  const isCurrentActiveMonth = activeYear === realYear && activeMonthIndex === realMonth;
+  const isCurrentActiveMonth =
+    !isClosed && activeYear === realYear && activeMonthIndex === realMonth;
+
   const daysRemaining = isPastDue
     ? 0
     : isCurrentActiveMonth
@@ -677,6 +820,7 @@ export function getMonthClosingStatus(
   const isLastDay = isCurrentActiveMonth && daysRemaining === 0;
 
   const isMonthFull =
+    !isClosed &&
     tasks.length > 0 &&
     tasks.every((task) => {
       for (let d = 1; d <= totalDaysInMonth; d++) {
@@ -686,24 +830,33 @@ export function getMonthClosingStatus(
       return true;
     });
 
-  // Akhir bulan: masuk 3 hari terakhir bulan berjalan (daysRemaining <= 2), sudah lewat bulan, atau semua hari penuh
-  const isEndOfMonth = isPastDue || (isCurrentActiveMonth && daysRemaining <= 2) || isMonthFull;
+  let scheduledSlot: 'day1' | 'day2' | null = null;
+  if (!isClosed && isCurrentActiveMonth) {
+    if (daysRemaining === 1 && realHour >= 12) {
+      scheduledSlot = 'day1';
+    } else if (daysRemaining === 0 && realHour >= 19) {
+      scheduledSlot = 'day2';
+    }
+  }
 
-  let title = `📅 Akhir Bulan ${activeMonthName} ${activeYear}`;
-  let body = `Bulan ${activeMonthName} ${activeYear} akan segera tutup. Buka halaman Agenda / Arsip untuk Tutup Bulan & simpan laporan PDF.`;
+  const isEndOfMonth =
+    !isClosed && (isPastDue || (isCurrentActiveMonth && daysRemaining <= 1) || isMonthFull);
+
+  let title = `📅 Pengingat Tutup Bulan ${activeMonthName} ${activeYear}`;
+  let body = `Bulan ${activeMonthName} ${activeYear} akan segera berakhir. Ketuk untuk membuka halaman Tutup Bulan & Arsip PDF.`;
 
   if (isPastDue) {
-    title = `⚠️ Bulan ${activeMonthName} ${activeYear} Akan Tutup!`;
-    body = `Bulan ${activeMonthName} ${activeYear} telah berakhir. Segera lakukan Tutup Bulan & Arsip PDF agar agenda kosong kembali untuk bulan baru.`;
-  } else if (isLastDay) {
-    title = `⏳ Hari Terakhir Bulan ${activeMonthName}!`;
-    body = `Hari ini akhir bulan ${activeMonthName} ${activeYear}. Bulan akan segera tutup — siapkan Arsip PDF & Tutup Bulan untuk memulai bulan baru.`;
+    title = `⚠️ Bulan ${activeMonthName} ${activeYear} Belum Ditutup!`;
+    body = `Bulan ${activeMonthName} ${activeYear} telah berakhir. Ketuk untuk segera melakukan Tutup Bulan & Arsip PDF.`;
+  } else if (scheduledSlot === 'day2' || isLastDay) {
+    title = `⏳ Pengingat Terakhir Tutup Bulan ${activeMonthName} (2/2)`;
+    body = `Hari terakhir bulan ${activeMonthName} ${activeYear} pukul 19.00. Ketuk notifikasi ini untuk langsung masuk ke halaman Tutup Bulan & Arsip PDF.`;
+  } else if (scheduledSlot === 'day1' || (isCurrentActiveMonth && daysRemaining === 1)) {
+    title = `📅 Pengingat Tutup Bulan ${activeMonthName} (1/2)`;
+    body = `2 hari sebelum bulan ${activeMonthName} ${activeYear} berakhir! Ketuk notifikasi ini untuk langsung masuk ke halaman Tutup Bulan & Arsip PDF.`;
   } else if (isMonthFull) {
     title = `✅ Agenda Bulan ${activeMonthName} Sudah Penuh!`;
-    body = `Seluruh hari bulan ${activeMonthName} ${activeYear} telah terisi. Lakukan Tutup Bulan & Arsip PDF untuk mengosongkan checklist bulan berikutnya.`;
-  } else if (isCurrentActiveMonth && daysRemaining <= 2) {
-    title = `📅 Akhir Bulan: ${activeMonthName} Tutup ${daysRemaining} Hari Lagi`;
-    body = `Bulan ${activeMonthName} ${activeYear} akan segera tutup dalam ${daysRemaining} hari lagi. Jangan lupa arsipkan PDF & tutup bulan.`;
+    body = `Seluruh hari bulan ${activeMonthName} ${activeYear} telah terisi. Lakukan Tutup Bulan & Arsip PDF untuk memulai bulan berikutnya.`;
   }
 
   return {
@@ -711,6 +864,9 @@ export function getMonthClosingStatus(
     isPastDue,
     isLastDay,
     isMonthFull,
+    isCurrentActiveMonth,
+    isClosed,
+    scheduledSlot,
     daysRemaining,
     totalDaysInMonth,
     monthName: activeMonthName,
@@ -722,8 +878,11 @@ export function getMonthClosingStatus(
 }
 
 /**
- * Mengirim notifikasi perangkat langsung ke HP / OS pengguna saat akhir bulan (bukan toast di dalam app).
- * Terkirim otomatis maksimal 1x per hari selama masa akhir bulan jika izin notifikasi perangkat aktif.
+ * Mengirim notifikasi perangkat langsung ke HP / OS pengguna saat akhir bulan (maksimal 2x):
+ * 1. Hari Pertama (2 hari sebelum bulan berakhir / H-1) pukul 12.00 siang
+ * 2. Hari Kedua (hari terakhir bulan) pukul 19.00 malam
+ * Tidak akan muncul lagi apabila pengguna sudah menutup bulan (Tutup Bulan).
+ * Mengklik notifikasi akan langsung mengarahkan ke halaman Tutup Bulan.
  */
 export async function checkAndTriggerMonthClosingDeviceNotification(
   monthName?: string,
@@ -740,10 +899,17 @@ export async function checkAndTriggerMonthClosingDeviceNotification(
 
   const now = new Date();
   const status = getMonthClosingStatus(monthName, monthIndex, year, tasks, now);
-  if (!status.isEndOfMonth) return false;
 
-  const todayStr = getTodayDateString(now);
-  const storageKey = `ascend_month_closing_notif_${status.year}_${status.monthIndex}_${todayStr}`;
+  if (status.isClosed) return false;
+
+  if (!forceSend) {
+    if (!status.scheduledSlot) return false;
+  } else if (!status.isEndOfMonth) {
+    return false;
+  }
+
+  const slotKey = status.scheduledSlot || `manual_${getTodayDateString(now)}`;
+  const storageKey = `ascend_month_closing_notif_${status.year}_${status.monthIndex}_${slotKey}`;
 
   if (!forceSend) {
     try {
@@ -757,11 +923,11 @@ export async function checkAndTriggerMonthClosingDeviceNotification(
 
   const sent = await sendDeviceNotification(status.title, {
     body: status.body,
-    tag: `ascend-month-closing-${status.year}-${status.monthIndex}-${todayStr}`,
-    onClickUrl: '/',
+    tag: `ascend-month-closing-${status.year}-${status.monthIndex}-${slotKey}`,
+    onClickUrl: '/?open=close-month',
   });
 
-  if (sent) {
+  if (sent && status.scheduledSlot) {
     try {
       localStorage.setItem(storageKey, 'true');
     } catch {
@@ -772,173 +938,113 @@ export async function checkAndTriggerMonthClosingDeviceNotification(
   return sent;
 }
 
-const formatDeadlineDateId = (isoDate: string): string => {
-  const parts = isoDate.split('-').map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
-  const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
-  return new Intl.DateTimeFormat('id-ID', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(dateObj);
-};
+export function parseCalendarEventTime(rawTime?: string): { hour: number; minute: number; formatted: string } | null {
+  if (!rawTime || typeof rawTime !== 'string') return null;
+  const match = rawTime.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (Number.isNaN(hour) || Number.isNaN(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return null;
+  }
+  return {
+    hour,
+    minute,
+    formatted: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  };
+}
 
-const calcRemainingDaysIso = (fromIso: string, toIso?: string): number | null => {
-  if (!toIso) return null;
-  const fromParts = fromIso.split('-').map(Number);
-  const toParts = toIso.split('-').map(Number);
-  if (fromParts.length !== 3 || toParts.length !== 3) return null;
-  if (fromParts.some(Number.isNaN) || toParts.some(Number.isNaN)) return null;
-  const a = new Date(fromParts[0], fromParts[1] - 1, fromParts[2]);
-  const b = new Date(toParts[0], toParts[1] - 1, toParts[2]);
-  return Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
-};
+export function getCalendarEvent1hStorageKey(eventId: string, dateStr: string, formattedTime: string): string {
+  return `ascend_calendar_event_1h_${eventId}_${dateStr}_${formattedTime}`;
+}
+
+export function applySentPushDedupKeyLocally(dedupKey: string): void {
+  if (typeof window === 'undefined' || !dedupKey) return;
+  try {
+    if (dedupKey.startsWith('calendar_event_1h:')) {
+      const rest = dedupKey.slice('calendar_event_1h:'.length);
+      const lastColon = rest.lastIndexOf(':');
+      const prevColon = lastColon > 0 ? rest.lastIndexOf(':', lastColon - 1) : -1;
+      const dateColon = prevColon > 0 ? rest.lastIndexOf(':', prevColon - 1) : -1;
+      // Format: calendar_event_1h:<eventId>:<YYYY-MM-DD>:<HH:MM>
+      if (dateColon > 0) {
+        const eventId = rest.slice(0, dateColon);
+        const dateStr = rest.slice(dateColon + 1, prevColon);
+        const timeStr = rest.slice(prevColon + 1);
+        if (eventId && dateStr && timeStr) {
+          localStorage.setItem(getCalendarEvent1hStorageKey(eventId, dateStr, timeStr), 'true');
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function syncSentPushDedupKeysFromServer(): Promise<void> {
+  const keys = await dbService.getSentPushDedupKeys().catch(() => []);
+  for (const k of keys) {
+    applySentPushDedupKeyLocally(k);
+  }
+}
 
 /**
- * Pengingat Target:
- * - Jika reminderMode === 'daily': mengingatkan setiap hari pada jam yang dipilih (reminderTime) sampai batas hari target.
- * - Jika reminderMode === 'deadline_only': hanya mengingatkan saat hari batas target selesai tiba (deadlineDate === today).
+ * Pengingat Perangkat Agenda Kalender:
+ * Muncul TEPAT 1 kali di perangkat pengguna dalam rentang 1 jam sebelum jam agenda dimulai,
+ * sesuai tanggal dan jam yang diatur pada setiap agenda kalender.
  */
-export function checkAllTargetsForReminders(targets: TargetItem[]): void {
-  if (!targets || !Array.isArray(targets) || targets.length === 0) return;
+export function checkAllCalendarEventsForReminders(events: CalendarEvent[]): void {
+  if (!events || !Array.isArray(events) || events.length === 0) return;
   const settings = getNotificationSettings();
-  if (!settings.enabled || !settings.targetReminders) return;
+  if (!settings.enabled || settings.calendarReminders === false) return;
   if (!isWebNotificationSupported() || Notification.permission !== 'granted') return;
 
   const now = new Date();
-  const todayStr = getTodayDateString(now);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const nowMs = now.getTime();
 
-  targets.forEach((target) => {
-    if (target.completed) return;
+  for (const event of events) {
+    if (!event || event.completed) continue;
+    const dateStr = (event.date || '').slice(0, 10);
+    const dateMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!dateMatch) continue;
 
-    const isDoneToday =
-      Array.isArray(target.completedDates) && target.completedDates.includes(todayStr);
+    const timeInfo = parseCalendarEventTime(event.time);
+    if (!timeInfo) continue;
 
-    if (target.reminderMode === 'daily') {
-      if (isDoneToday) return;
-      if (target.deadlineDate && todayStr > target.deadlineDate) return;
+    const year = Number(dateMatch[1]);
+    const month = Number(dateMatch[2]);
+    const day = Number(dateMatch[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
 
-      const timeStr = target.reminderTime || '09:00';
-      const [hhRaw, mmRaw] = timeStr.split(':').map(Number);
-      const hh = Number.isNaN(hhRaw) ? 9 : hhRaw;
-      const mm = Number.isNaN(mmRaw) ? 0 : mmRaw;
-      const targetMinutes = hh * 60 + mm;
+    const eventStart = new Date(year, month - 1, day, timeInfo.hour, timeInfo.minute, 0, 0);
+    const eventStartMs = eventStart.getTime();
+    if (Number.isNaN(eventStartMs)) continue;
 
-      if (nowMinutes >= targetMinutes) {
-        const keyDaily = `ascend_target_notif_daily_${target.id}_${todayStr}`;
-        try {
-          if (localStorage.getItem(keyDaily) !== 'true') {
-            const deadlineLabel = target.deadlineDate ? formatDeadlineDateId(target.deadlineDate) : '';
-            const remainingDays = calcRemainingDaysIso(todayStr, target.deadlineDate);
-
-            let title = `🎯 Kamu Pasti Bisa! Target: ${target.title}`;
-            let body = '';
-
-            if (target.deadlineDate && remainingDays === 0) {
-              title = `⏰ Hari Ini Batas Target Kamu: ${target.title}`;
-              body = `Batas target kamu hari ini (${deadlineLabel}) dan kamu harus mencapainya! Kamu pasti bisa menyelesaikannya dengan hasil terbaik!`;
-            } else if (target.deadlineDate && remainingDays !== null && remainingDays > 0) {
-              body = `Batas target kamu ${deadlineLabel} dan kamu harus mencapainya, dan kamu akan diingatkan setiap hari pada jam ${timeStr} dalam ${remainingDays} hari ke depan agar kamu mencapai targetmu. Tetap semangat, langkah kecil hari ini sangat berarti!`;
-            } else {
-              body = `Pengingat harian pada jam ${timeStr} untuk target "${target.title}". Tetap semangat, kamu selangkah lebih dekat mencapai targetmu!`;
-            }
-
-            void sendDeviceNotification(title, {
-              body,
-              tag: `target-daily-${target.id}-${todayStr}`,
-            });
-            localStorage.setItem(keyDaily, 'true');
-          }
-        } catch {}
+    const remindStartMs = eventStartMs - 60 * 60 * 1000;
+    if (nowMs >= remindStartMs && nowMs < eventStartMs) {
+      const storageKey = getCalendarEvent1hStorageKey(event.id, dateStr, timeInfo.formatted);
+      try {
+        if (localStorage.getItem(storageKey) === 'true') {
+          continue;
+        }
+        // Tandai lebih dulu agar tidak terpanggil dua kali oleh interval 10 detik
+        localStorage.setItem(storageKey, 'true');
+      } catch {
+        continue;
       }
-      return;
+
+      const title = `📅 Pengingat Jadwal: ${event.title}`;
+      const body = `Hari ini kamu memiliki jadwal "${event.title}" pada jam ${timeInfo.formatted}, apakah kamu sudah siap untuk melaksanakan jadwal tersebut?`;
+      const dedupKey = `calendar_event_1h:${event.id}:${dateStr}:${timeInfo.formatted}`;
+
+      void sendDeviceNotification(title, {
+        body,
+        tag: `ascend-calendar-1h-${event.id}-${dateStr}-${timeInfo.formatted}`,
+        onClickUrl: '/?open=calendar',
+      });
+      void dbService.recordSentPushDedupKey(dedupKey, 'calendar_event_1h');
     }
-
-    if (target.reminderMode === 'deadline_only' && target.deadlineDate) {
-      if (todayStr === target.deadlineDate) {
-        const keyDeadline = `ascend_target_notif_deadline_${target.id}_${todayStr}`;
-        try {
-          if (localStorage.getItem(keyDeadline) !== 'true') {
-            const deadlineLabel = formatDeadlineDateId(target.deadlineDate);
-            void sendDeviceNotification(`⏰ Hari Batas Target Tiba: ${target.title}`, {
-              body: `Hari ini (${deadlineLabel}) adalah batas target kamu untuk "${target.title}" dan kamu harus mencapainya! Terus melangkah dengan yakin, kamu mampu menuntaskan targetmu hari ini!`,
-              tag: `target-deadline-${target.id}-${todayStr}`,
-            });
-            localStorage.setItem(keyDeadline, 'true');
-          }
-        } catch {}
-      }
-    }
-  });
-}
-
-/**
- * Kirim notifikasi konfirmasi langsung ke HP / perangkat pengguna saat pengingat target disimpan
- */
-export async function sendTargetConfirmationNotification(
-  targetTitle: string,
-  reminderMode: 'daily' | 'deadline_only',
-  reminderTime?: string,
-  deadlineDate?: string
-): Promise<boolean> {
-  if (!isWebNotificationSupported() || Notification.permission !== 'granted') {
-    return false;
   }
-  const settings = getNotificationSettings();
-  if (!settings.enabled || !settings.targetReminders) {
-    return false;
-  }
-
-  const todayStr = getTodayDateString();
-  const deadlineLabel = deadlineDate ? formatDeadlineDateId(deadlineDate) : 'sesuai jadwal';
-  const remainingDays = calcRemainingDaysIso(todayStr, deadlineDate);
-  const jam = reminderTime || '09:00';
-
-  let title = '';
-  let body = '';
-
-  if (reminderMode === 'daily') {
-    title = `🔔 Semangat! Target Kamu Disimpan: ${targetTitle}`;
-    if (remainingDays !== null && remainingDays > 0) {
-      body = `Batas target kamu ${deadlineLabel} dan kamu harus mencapainya, dan kamu akan diingatkan setiap hari pada jam ${jam} dalam ${remainingDays} hari ke depan agar kamu mencapai targetmu. Kamu pasti bisa!`;
-    } else {
-      body = `Batas target kamu ${deadlineLabel} dan kamu harus mencapainya, dan kamu akan diingatkan pada jam ${jam} agar kamu mencapai targetmu. Kamu pasti bisa!`;
-    }
-  } else {
-    title = `🔔 Target Disimpan! Kamu Pasti Bisa: ${targetTitle}`;
-    body = `Batas target kamu ${deadlineLabel} dan kamu harus mencapainya, dan nanti kamu akan diingatkan ketika hari selesai target. Tetap fokus dan percaya pada prosesmu!`;
-  }
-
-  return sendDeviceNotification(title, {
-    body,
-    tag: `target-confirm-${Date.now()}`,
-  });
-}
-
-/**
- * Kirim notifikasi uji coba pengingat target ke HP / perangkat pengguna
- */
-export async function sendTargetTestNotification(sampleTitle?: string): Promise<boolean> {
-  if (!isWebNotificationSupported()) return false;
-  const perm = getNotificationPermissionStatus();
-  if (perm !== 'granted') {
-    const requested = await requestNotificationPermission();
-    if (requested !== 'granted') return false;
-  }
-
-  const settings = getNotificationSettings();
-  if (!settings.enabled) {
-    saveNotificationSettings({ enabled: true });
-  }
-
-  return sendDeviceNotification('🔔 Notifikasi Target HP & Perangkat Aktif!', {
-    body: sampleTitle
-      ? `Siap menyemangatimu! Pengingat untuk "${sampleTitle}" akan muncul langsung di perangkatmu agar kamu mencapai targetmu.`
-      : 'Notifikasi perangkat aktif! Setiap pengingat target siap menyemangatimu langsung di HP atau komputermu.',
-    tag: `target-test-${Date.now()}`,
-  });
 }
 
 const INITIAL_PERMISSIONS_PROMPTED_KEY = 'ascend_initial_permissions_prompted';
@@ -1162,8 +1268,13 @@ export async function requestInitialDevicePermissions(): Promise<void> {
   try {
     if (isWebNotificationSupported() && Notification.permission === 'default') {
       try {
-        await Notification.requestPermission();
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+          void subscribeToWebPush({ requestPermission: false });
+        }
       } catch {}
+    } else if (isWebNotificationSupported() && Notification.permission === 'granted') {
+      void subscribeToWebPush({ requestPermission: false });
     }
 
     markDevicePermissionsOnboardingPassed();

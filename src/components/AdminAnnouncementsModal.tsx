@@ -19,6 +19,7 @@ import { User } from '@supabase/supabase-js';
 import { UserProfile, AppAnnouncement, AnnouncementType } from '../types';
 import { dbService } from '../lib/supabaseService';
 import { checkIsAdminUser } from '../utils/admin';
+import { broadcastAnnouncementWebPush } from '../utils/notifications';
 
 interface AdminAnnouncementsModalProps {
   isOpen: boolean;
@@ -199,6 +200,19 @@ export const AdminAnnouncementsModal: React.FC<AdminAnnouncementsModalProps> = (
       }
 
       setSubmitError(null);
+      if (!editingId) {
+        void broadcastAnnouncementWebPush({
+          title: record.title,
+          message: record.message,
+          url: '/',
+          tag: `ascend-announcement-${record.id}`,
+        }).then((pushRes) => {
+          if (pushRes.ok && pushRes.sent > 0) {
+            onShowToast?.(`Siaran disimpan & Push Notification dikirim ke ${pushRes.sent} perangkat!`);
+          }
+        });
+      }
+
       onShowToast?.(
         editingId 
           ? 'Pemberitahuan berhasil diperbarui!' 

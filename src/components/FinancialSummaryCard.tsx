@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
+import { useReducedMotion } from 'motion/react';
 import { Transaction } from '../types';
 import { ArrowDown, ArrowUp, Plus, Wallet, Calendar, X, ArrowDownLeft } from 'lucide-react';
-import { formatCurrency } from '../utils/formatters';
 import { toISODateString, MONTH_NAMES_SHORT_ID } from '../utils/dateUtils';
 import { triggerConfetti } from '../utils/confetti';
 import { WalletIllustration } from './WalletIllustration';
+import { RollingCurrency } from './RollingNumber';
 
 interface FinancialSummaryCardProps {
   totalBalance: number;
@@ -29,6 +30,9 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const riseClass = (step: number) =>
+    !prefersReducedMotion ? `dashboard-rise-item dashboard-rise-${Math.min(step, 6)}` : '';
   const [showQuickTxModal, setShowQuickTxModal] = useState(false);
   const [txType, setTxType] = useState<'income' | 'expense' | 'withdrawal'>('income');
   const [txTitle, setTxTitle] = useState('');
@@ -94,7 +98,7 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
         isLight
           ? 'bg-white border-slate-200/90 text-slate-900 shadow-[0_6px_24px_-4px_rgba(0,0,0,0.06)] hover:shadow-lg'
           : 'bg-[#0F172A] border-slate-800 text-white shadow-xl hover:border-slate-700/80'
-      } border rounded-[20px] sm:rounded-[22px] p-4 sm:p-5 md:p-6 relative group transition-all duration-300 w-full max-w-full box-border`}
+      } ${riseClass(0)} border rounded-[20px] sm:rounded-[22px] p-4 sm:p-5 md:p-6 relative group transition-[border-color,box-shadow] duration-200 w-full max-w-full box-border`}
     >
       {/* Header */}
       <div className={`flex items-center justify-between mb-4 relative z-10 pb-3 border-b ${isLight ? 'border-slate-100' : 'border-slate-800'} gap-2 sm:gap-3 w-full min-w-0`}>
@@ -123,11 +127,11 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
       </div>
 
       {/* Total Balance Display and Visual Element */}
-      <div className="mb-5 relative z-10 flex items-center justify-between gap-3 sm:gap-4 min-w-0">
+      <div className={`${riseClass(1)} mb-5 relative z-10 flex items-center justify-between gap-3 sm:gap-4 min-w-0`}>
         <div className="min-w-0 flex-1">
           <span className={`text-xs block mb-1 font-semibold ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>Total Saldo Terkini</span>
           <div className={`text-2xl xs:text-3xl sm:text-4xl font-black tracking-tight break-words font-mono ${isLight ? 'text-slate-950' : 'text-white'}`}>
-            {formatCurrency(totalBalance, currencySymbol)}
+            <RollingCurrency value={totalBalance} currencySymbol={currencySymbol} />
           </div>
         </div>
         <div className="shrink-0 hidden xs:flex items-center justify-end">
@@ -152,7 +156,7 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
             isLight
               ? 'bg-emerald-50/70 hover:bg-emerald-100/80 border-emerald-200/90 text-slate-900 shadow-2xs'
               : 'bg-[#131D31] hover:bg-[#18253D] border-slate-700/60 hover:border-emerald-500/40 text-white'
-          } rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border transition-all cursor-pointer group/income flex flex-col justify-between relative overflow-hidden`}
+          } ${riseClass(2)} rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border transition-[background-color,border-color] duration-200 cursor-pointer group/income flex flex-col justify-between relative overflow-hidden`}
           title="Klik untuk catat pemasukan baru"
         >
           <div className={`flex items-center space-x-1.5 mb-1.5 relative z-10 ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
@@ -160,7 +164,7 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
             <span className="text-[11px] font-bold tracking-wider uppercase">Pemasukan Hari Ini</span>
           </div>
           <div className={`text-base md:text-lg font-black font-mono break-words relative z-10 ${isLight ? 'text-emerald-950' : 'text-emerald-300'}`}>
-            +{formatCurrency(incomeToday, currencySymbol)}
+            <RollingCurrency value={incomeToday} currencySymbol={currencySymbol} prefix="+" />
           </div>
         </div>
 
@@ -176,7 +180,7 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
             isLight
               ? 'bg-rose-50/70 hover:bg-rose-100/80 border-rose-200/90 text-slate-900 shadow-2xs'
               : 'bg-[#131D31] hover:bg-[#18253D] border-slate-700/60 hover:border-rose-500/40 text-white'
-          } rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border transition-all cursor-pointer group/expense flex flex-col justify-between relative overflow-hidden`}
+          } ${riseClass(3)} rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border transition-[background-color,border-color] duration-200 cursor-pointer group/expense flex flex-col justify-between relative overflow-hidden`}
           title="Klik untuk catat pengeluaran baru"
         >
           <div className={`flex items-center space-x-1.5 mb-1.5 relative z-10 ${isLight ? 'text-rose-800' : 'text-rose-400'}`}>
@@ -184,7 +188,7 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
             <span className="text-[11px] font-bold tracking-wider uppercase">Pengeluaran Hari Ini</span>
           </div>
           <div className={`text-base md:text-lg font-black font-mono break-words relative z-10 ${isLight ? 'text-rose-950' : 'text-rose-300'}`}>
-            -{formatCurrency(expenseToday, currencySymbol)}
+            <RollingCurrency value={expenseToday} currencySymbol={currencySymbol} prefix="-" />
           </div>
         </div>
       </div>

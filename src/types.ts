@@ -22,7 +22,15 @@ export interface Habit {
   createdAt?: string;
 }
 
-export type TransactionType = 'income' | 'expense' | 'withdrawal' | 'savings_deposit' | 'savings_withdrawal';
+export type TargetSavingsFundingSource = 'cash' | 'savings' | 'external';
+
+export type TransactionType =
+  | 'income'
+  | 'expense'
+  | 'withdrawal'
+  | 'savings_deposit'
+  | 'savings_withdrawal'
+  | 'target_savings_deposit';
 
 export interface Transaction {
   id: string;
@@ -33,12 +41,29 @@ export interface Transaction {
   date: string;
   timestamp?: number;
   affectsCash?: boolean;
+  targetId?: string;
+  targetTitle?: string;
+  fundingSource?: TargetSavingsFundingSource;
+}
+
+export type NoteFontFamily = 'sans' | 'serif' | 'mono';
+export type NoteFontSize = 'sm' | 'base' | 'lg' | '12' | '14' | '16' | '18' | '20' | '24';
+
+export interface RichNoteSegment {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
 }
 
 export interface QuickNote {
   id: string;
   title?: string;
   text: string;
+  richContent?: RichNoteSegment[][];
+  fontFamily?: NoteFontFamily;
+  fontSize?: NoteFontSize;
   createdAt: string;
   date?: string;
   timestamp?: number;
@@ -86,34 +111,47 @@ export interface UserProfile {
   onboardingCompletedAt?: string;
 }
 
-export type TargetPeriod = 'daily' | 'monthly' | 'weekly';
+export const TARGET_GOAL_CATEGORIES = [
+  'Spiritual',
+  'Pendidikan',
+  'Karier',
+  'Pengembangan Diri',
+  'Pribadi',
+  'Finansial',
+] as const;
 
-export interface TargetSubTask {
-  id: string;
-  title: string;
-  completed: boolean;
-}
+export type TargetGoalCategory = (typeof TARGET_GOAL_CATEGORIES)[number];
+
+export const TARGET_GOAL_STATUSES = [
+  'Aktif',
+  'Nonaktif',
+] as const;
+
+export type TargetGoalStatus = (typeof TARGET_GOAL_STATUSES)[number];
+
+export const TARGET_GOAL_TYPES = ['life', 'savings'] as const;
+
+export type TargetGoalType = (typeof TARGET_GOAL_TYPES)[number];
+
+export type TargetPeriod = 'long_term' | 'savings' | 'daily' | 'monthly' | 'weekly';
 
 export interface TargetItem {
   id: string;
   title: string;
-  period: TargetPeriod;
-  targetCount: number;
-  currentCount: number;
-  unit: string;
+  targetType?: TargetGoalType;
+  category: TargetGoalCategory;
+  status: TargetGoalStatus;
+  targetAmount?: number;
+  savedAmount?: number;
+  deadlineDate?: string; // Format YYYY-MM-DD tenggat waktu pencapaian target
   completed?: boolean;
-  category?: string;
+  period?: TargetPeriod;
+  targetCount?: number;
+  currentCount?: number;
+  unit?: string;
   isManual?: boolean;
-  autoTrack?: 'today_tasks' | 'today_habits' | 'streak_days' | 'monthly_consistency' | 'custom';
   createdAt?: string;
-  subtasks?: TargetSubTask[];
-  streakDays?: number;
-  lastCompletedDate?: string;
-  completedDates?: string[];
-  celebratedWeeks?: string[];
-  deadlineDate?: string;
-  reminderMode?: 'daily' | 'deadline_only';
-  reminderTime?: string;
+  updatedAt?: string;
 }
 
 export type AnnouncementType = 'info' | 'update' | 'warning' | 'event';

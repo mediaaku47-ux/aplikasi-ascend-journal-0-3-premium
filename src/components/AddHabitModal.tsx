@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Habit } from '../types';
 import { X, Flame, Sparkles, Check, Target, Compass, Calendar } from 'lucide-react';
 import { triggerConfetti } from '../utils/confetti';
@@ -151,6 +152,7 @@ export const AddHabitModal: React.FC<AddHabitModalProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const [title, setTitle] = useState('');
   const [selectedDuration, setSelectedDuration] = useState<number>(7);
   const [isCustomDuration, setIsCustomDuration] = useState(false);
@@ -178,10 +180,8 @@ export const AddHabitModal: React.FC<AddHabitModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   const totalDays = isCustomDuration ? (parseInt(customDays, 10) || 7) : selectedDuration;
-  const matchedTemplates = getMatchingHabitTemplates(title);
+  const matchedTemplates = isOpen ? getMatchingHabitTemplates(title) : [];
 
   const handleSelectTemplate = (tpl: typeof HABIT_TEMPLATES[0]) => {
     // Hilangkan emoji di awal jika user mau, atau biarkan lengkap
@@ -222,37 +222,67 @@ export const AddHabitModal: React.FC<AddHabitModalProps> = ({
   };
 
   return (
-    <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        id="modal-tambah-kebiasaan"
-        className={`${
-          isLight
-            ? 'bg-white border-slate-200/90 text-slate-900 shadow-[0_20px_60px_rgba(0,0,0,0.15)]'
-            : 'bg-[#131924] border-slate-800 text-white shadow-2xl shadow-black/60'
-        } rounded-3xl w-full max-w-xl border p-5 sm:p-7 relative animate-in fade-in zoom-in-95 duration-200 my-auto`}
-      >
-        {/* Header Khusus Tambah Kebiasaan */}
-        <div className={`flex justify-between items-start pb-4 border-b ${isLight ? 'border-slate-100' : 'border-slate-800/80'}`}>
-          <div className="flex items-center gap-3">
-            <div 
-              className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-md transition-transform"
-              style={{
-                backgroundColor: `${selectedColor}20`,
-                borderColor: `${selectedColor}40`,
-                borderWidth: 1,
-              }}
-            >
-              <Flame className="w-6 h-6 animate-pulse" style={{ color: selectedColor }} />
-            </div>
-            <div>
-              <h3 className={`text-lg sm:text-xl font-black tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                Tambah Kebiasaan Baru
-              </h3>
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="add-habit-backdrop"
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 overflow-y-auto will-change-[opacity]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            key="add-habit-dialog"
+            id="modal-tambah-kebiasaan"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-habit-modal-title"
+            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.93, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={
+              prefersReducedMotion
+                ? undefined
+                : { opacity: 0, scale: 0.96, y: -5, transition: { duration: 0.13, ease: 'easeIn' } }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+            }
+            className={`${
+              isLight
+                ? 'bg-white border-slate-200/90 text-slate-900 shadow-[0_20px_60px_rgba(0,0,0,0.15)]'
+                : 'bg-[#131924] border-slate-800 text-white shadow-2xl shadow-black/60'
+            } rounded-3xl w-full max-w-xl border p-5 sm:p-7 relative my-auto origin-top sm:origin-top-right will-change-[transform,opacity]`}
+          >
+            {/* Header Khusus Tambah Kebiasaan */}
+            <div className={`flex justify-between items-start pb-4 border-b ${isLight ? 'border-slate-100' : 'border-slate-800/80'}`}>
+              <div className="flex items-center gap-3">
+                <motion.div
+                  initial={prefersReducedMotion ? false : { scale: 0.78, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                  className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-md will-change-transform"
+                  style={{
+                    backgroundColor: `${selectedColor}20`,
+                    borderColor: `${selectedColor}40`,
+                    borderWidth: 1,
+                  }}
+                >
+                  <Flame className="w-6 h-6" style={{ color: selectedColor }} />
+                </motion.div>
+                <div>
+                  <h3 id="add-habit-modal-title" className={`text-lg sm:text-xl font-black tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
+                    Tambah Kebiasaan Baru
+                  </h3>
               <p className={`text-xs ${isLight ? 'text-slate-500' : 'text-slate-400'} mt-0.5`}>
                 Tentukan target streak dan bangun rutinitas konsisten setiap hari
               </p>
@@ -547,8 +577,10 @@ export const AddHabitModal: React.FC<AddHabitModalProps> = ({
               <span>Simpan Kebiasaan</span>
             </button>
           </div>
-        </form>
-      </div>
-    </div>
+            </form>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

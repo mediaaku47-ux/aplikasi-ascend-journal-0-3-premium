@@ -14,6 +14,13 @@ import {
 } from '../types';
 import { User, RealtimeChannel } from '@supabase/supabase-js';
 import { uploadUserAvatar, getAvatarSignedUrl, removeUserAvatar } from './avatarService';
+import {
+  isSavingsTarget,
+  normalizeTargetCategory,
+  normalizeTargetItem,
+  normalizeTargetStatus,
+} from '../utils/targetUtils';
+import { getRealToday, MONTH_NAMES_ID } from '../utils/dateUtils';
 
 // ==============================================================================
 // 1. AUTHENTICATION SERVICE (SUPABASE AUTH - RESMI DENGAN SUPABASE USER ID)
@@ -552,19 +559,21 @@ export const dbService = {
             parsedFeedback = typeof p.feedback === 'string' ? JSON.parse(p.feedback) : p.feedback;
           } catch {}
         }
+        const todayInfo = getRealToday();
         result.userProfile = {
           name: p.full_name || 'Pengguna',
           email: p.email || check.sessionUser?.email || undefined,
           role: p.role === 'admin' ? 'admin' : 'user',
           avatarUrl: p.avatar_url || undefined,
           greetingTitle: p.greeting_title || `Selamat Datang, ${p.full_name || 'Pengguna'}`,
-          greetingSubtitle: p.greeting_subtitle || 'Ayo lebih produktif lagi.',
+          greetingSubtitle: p.greeting_subtitle || 'Bangun kebiasaan dan capai tujuan.',
           streakDays: Number(p.streak_days) || 0,
           lastStreakDate: p.last_streak_date,
           currencySymbol: p.currency_symbol || 'Rp',
-          monthName: 'Bulan Berjalan',
-          year: new Date().getFullYear(),
-          totalDaysInMonth: 31,
+          monthIndex: todayInfo.monthIndex,
+          monthName: MONTH_NAMES_ID[todayInfo.monthIndex],
+          year: todayInfo.year,
+          totalDaysInMonth: todayInfo.totalDaysInMonth,
           firstAppOpenAt: p.first_app_open_at || undefined,
           feedback: parsedFeedback,
         };
@@ -623,22 +632,13 @@ export const dbService = {
         color: h.color || '#38bdf8',
         completedToday: !!h.completed_today,
         lastCompletedDate: h.last_completed_date,
+        completedDates: Array.isArray(h.completed_dates) ? h.completed_dates : undefined,
       })) : [];
 
       // Targets
-      result.targets = targetsRes.data ? targetsRes.data.map((t: any): TargetItem => ({
-        id: t.id,
-        title: t.title,
-        period: t.period || 'daily',
-        targetCount: Number(t.target_amount) || 0,
-        currentCount: Number(t.current_amount) || 0,
-        unit: t.unit || 'kali',
-        category: t.category,
-        autoTrack: t.auto_track,
-        isManual: !!t.is_manual,
-        completed: !!t.completed,
-        createdAt: t.created_at,
-      })) : [];
+      result.targets = targetsRes.data
+        ? targetsRes.data.map((t: any): TargetItem => normalizeTargetItem(t))
+        : [];
 
       // Wallets -> totalBalance & transactions
       if (walletsRes.error) {
@@ -678,17 +678,19 @@ export const dbService = {
       const { data: sessionData } = await client.auth.getSession();
       const activeSessionUser = sessionData?.session?.user;
       if (!activeSessionUser || activeSessionUser.id !== userId) {
+        const todayInfo = getRealToday();
         return {
           name: displayName,
           email: email || undefined,
           role: 'user',
           greetingTitle: `Selamat Datang, ${displayName}`,
-          greetingSubtitle: 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+          greetingSubtitle: 'Bangun kebiasaan dan capai tujuan.',
           streakDays: 0,
           currencySymbol: 'Rp',
-          monthName: 'Bulan Berjalan',
-          year: new Date().getFullYear(),
-          totalDaysInMonth: 31,
+          monthIndex: todayInfo.monthIndex,
+          monthName: MONTH_NAMES_ID[todayInfo.monthIndex],
+          year: todayInfo.year,
+          totalDaysInMonth: todayInfo.totalDaysInMonth,
         };
       }
 
@@ -705,19 +707,21 @@ export const dbService = {
           }
         }
 
+        const todayInfo = getRealToday();
         return {
           name: existing.full_name || displayName,
           email: existing.email || email || undefined,
           role: existing.role === 'admin' ? 'admin' : 'user',
           avatarUrl: displayAvatarUrl,
           greetingTitle: existing.greeting_title || `Selamat Datang, ${displayName}`,
-          greetingSubtitle: existing.greeting_subtitle || 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+          greetingSubtitle: existing.greeting_subtitle || 'Bangun kebiasaan dan capai tujuan.',
           streakDays: Number(existing.streak_days) || 0,
           lastStreakDate: existing.last_streak_date,
           currencySymbol: existing.currency_symbol || 'Rp',
-          monthName: 'Bulan Berjalan',
-          year: new Date().getFullYear(),
-          totalDaysInMonth: 31,
+          monthIndex: todayInfo.monthIndex,
+          monthName: MONTH_NAMES_ID[todayInfo.monthIndex],
+          year: todayInfo.year,
+          totalDaysInMonth: todayInfo.totalDaysInMonth,
           firstAppOpenAt: existing.first_app_open_at || undefined,
           feedback: existing.feedback ? (typeof existing.feedback === 'string' ? JSON.parse(existing.feedback) : existing.feedback) : undefined,
         };
@@ -730,7 +734,7 @@ export const dbService = {
         role: 'user' as const,
         full_name: displayName,
         greeting_title: `Selamat Datang, ${displayName}`,
-        greeting_subtitle: 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+        greeting_subtitle: 'Bangun kebiasaan dan capai tujuan.',
         streak_days: 0,
         last_streak_date: null,
         currency_symbol: 'Rp',
@@ -767,18 +771,20 @@ export const dbService = {
       // Ambil kembali profil aktual dari database bila baru dibuat oleh trigger auth
       const { data: reloaded } = await client.from('user_profiles').select('*').eq('id', userId).maybeSingle();
       if (reloaded) {
+        const todayInfo = getRealToday();
         return {
           name: reloaded.full_name || displayName,
           email: reloaded.email || email || undefined,
           role: reloaded.role === 'admin' ? 'admin' : 'user',
           greetingTitle: reloaded.greeting_title || `Selamat Datang, ${displayName}`,
-          greetingSubtitle: reloaded.greeting_subtitle || 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+          greetingSubtitle: reloaded.greeting_subtitle || 'Bangun kebiasaan dan capai tujuan.',
           streakDays: Number(reloaded.streak_days) || 0,
           lastStreakDate: reloaded.last_streak_date,
           currencySymbol: reloaded.currency_symbol || 'Rp',
-          monthName: 'Bulan Berjalan',
-          year: new Date().getFullYear(),
-          totalDaysInMonth: 31,
+          monthIndex: todayInfo.monthIndex,
+          monthName: MONTH_NAMES_ID[todayInfo.monthIndex],
+          year: todayInfo.year,
+          totalDaysInMonth: todayInfo.totalDaysInMonth,
           firstAppOpenAt: reloaded.first_app_open_at || undefined,
         };
       }
@@ -786,17 +792,19 @@ export const dbService = {
       console.warn('Notice ensuring user profile table in Supabase:', dbErr);
     }
 
+    const todayInfo = getRealToday();
     return {
       name: displayName,
       email: email || undefined,
       role: 'user',
       greetingTitle: `Selamat Datang, ${displayName}`,
-      greetingSubtitle: 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+      greetingSubtitle: 'Bangun kebiasaan dan capai tujuan.',
       streakDays: 0,
       currencySymbol: 'Rp',
-      monthName: 'Bulan Berjalan',
-      year: new Date().getFullYear(),
-      totalDaysInMonth: 31,
+      monthIndex: todayInfo.monthIndex,
+      monthName: MONTH_NAMES_ID[todayInfo.monthIndex],
+      year: todayInfo.year,
+      totalDaysInMonth: todayInfo.totalDaysInMonth,
     };
   },
 
@@ -883,28 +891,66 @@ export const dbService = {
         color: h.color || '#38bdf8',
         completed_today: !!h.completedToday,
         last_completed_date: h.lastCompletedDate || null,
+        completed_dates: Array.isArray(h.completedDates) ? h.completedDates : [],
         updated_at: new Date().toISOString(),
       }));
-      await client.from('habits').upsert(habitPayloads);
+      const habitRes = await client.from('habits').upsert(habitPayloads);
+      if (habitRes.error && (habitRes.error.code === '42703' || habitRes.error.message?.includes('completed_dates'))) {
+        await client.from('habits').upsert(
+          habitPayloads.map(({ completed_dates: _cd, ...rest }) => rest)
+        );
+      }
     }
 
     // 6. Targets
     if (data.targets.length > 0) {
-      const targetPayloads = data.targets.map((t) => ({
-        id: t.id,
-        user_id: userId,
-        title: t.title,
-        target_amount: t.targetCount,
-        current_amount: t.currentCount,
-        period: t.period,
-        unit: t.unit,
-        category: t.category || 'Produktivitas',
-        auto_track: t.autoTrack || null,
-        is_manual: !!t.isManual,
-        completed: !!t.completed,
-        updated_at: new Date().toISOString(),
-      }));
-      await client.from('targets').upsert(targetPayloads);
+      const targetPayloads = data.targets.map((t) => {
+        const isSavings = isSavingsTarget(t);
+        const status = normalizeTargetStatus(t.status ?? t.unit, Boolean(t.completed));
+        const category = normalizeTargetCategory(t.category);
+        const achieved = isSavings
+          ? Math.max(0, Math.round(Number(t.savedAmount ?? t.currentCount ?? 0) || 0)) >=
+            Math.max(1, Math.round(Number(t.targetAmount ?? t.targetCount ?? 1) || 1))
+          : Boolean(t.completed);
+        const targetAmt = isSavings
+          ? Math.max(1, Math.round(Number(t.targetAmount ?? t.targetCount ?? 1) || 1))
+          : 1;
+        const savedAmt = isSavings
+          ? Math.max(0, Math.round(Number(t.savedAmount ?? t.currentCount ?? 0) || 0))
+          : achieved
+          ? 1
+          : 0;
+        return {
+          id: t.id,
+          user_id: userId,
+          title: t.title,
+          target_amount: targetAmt,
+          current_amount: savedAmt,
+          period: isSavings ? 'savings' : 'long_term',
+          unit: status,
+          category,
+          auto_track: null,
+          is_manual: true,
+          completed: achieved,
+          deadline_date: t.deadlineDate || null,
+          reminder_mode: null,
+          reminder_time: null,
+          completed_dates: [],
+          updated_at: new Date().toISOString(),
+        };
+      });
+      const targetRes = await client.from('targets').upsert(targetPayloads);
+      if (
+        targetRes.error &&
+        (targetRes.error.code === '42703' ||
+          targetRes.error.message?.includes('deadline_date') ||
+          targetRes.error.message?.includes('reminder_mode') ||
+          targetRes.error.message?.includes('completed_dates'))
+      ) {
+        await client.from('targets').upsert(
+          targetPayloads.map(({ deadline_date: _d, reminder_mode: _rm, reminder_time: _rt, completed_dates: _cd, ...rest }) => rest)
+        );
+      }
     }
   },
 
@@ -1018,7 +1064,7 @@ export const dbService = {
 
   async upsertHabit(userId: string, habit: Habit) {
     const client = getSupabase();
-    return client.from('habits').upsert({
+    const payload: any = {
       id: habit.id,
       user_id: userId,
       title: habit.title,
@@ -1027,8 +1073,15 @@ export const dbService = {
       color: habit.color || '#38bdf8',
       completed_today: !!habit.completedToday,
       last_completed_date: habit.lastCompletedDate || null,
+      completed_dates: Array.isArray(habit.completedDates) ? habit.completedDates : [],
       updated_at: new Date().toISOString(),
-    });
+    };
+    const res = await client.from('habits').upsert(payload);
+    if (res.error && (res.error.code === '42703' || res.error.message?.includes('completed_dates'))) {
+      delete payload.completed_dates;
+      return client.from('habits').upsert(payload);
+    }
+    return res;
   },
 
   async syncAllHabits(userId: string, habits: Habit[]) {
@@ -1045,9 +1098,13 @@ export const dbService = {
       color: h.color || '#38bdf8',
       completed_today: !!h.completedToday,
       last_completed_date: h.lastCompletedDate || null,
+      completed_dates: Array.isArray(h.completedDates) ? h.completedDates : [],
       updated_at: new Date().toISOString(),
     }));
-    const res = await client.from('habits').upsert(payloads);
+    let res = await client.from('habits').upsert(payloads);
+    if (res.error && (res.error.code === '42703' || res.error.message?.includes('completed_dates'))) {
+      res = await client.from('habits').upsert(payloads.map(({ completed_dates: _cd, ...rest }) => rest));
+    }
     try {
       const currentIds = habits.map((h) => h.id);
       const { data: remoteRows } = await client.from('habits').select('id').eq('user_id', userId);
@@ -1068,20 +1125,54 @@ export const dbService = {
 
   async upsertTarget(userId: string, target: TargetItem) {
     const client = getSupabase();
-    return client.from('targets').upsert({
+    const isSavings = isSavingsTarget(target);
+    const status = normalizeTargetStatus(target.status ?? target.unit, Boolean(target.completed));
+    const category = normalizeTargetCategory(target.category);
+    const achieved = isSavings
+      ? Math.max(0, Math.round(Number(target.savedAmount ?? target.currentCount ?? 0) || 0)) >=
+        Math.max(1, Math.round(Number(target.targetAmount ?? target.targetCount ?? 1) || 1))
+      : Boolean(target.completed);
+    const targetAmt = isSavings
+      ? Math.max(1, Math.round(Number(target.targetAmount ?? target.targetCount ?? 1) || 1))
+      : 1;
+    const savedAmt = isSavings
+      ? Math.max(0, Math.round(Number(target.savedAmount ?? target.currentCount ?? 0) || 0))
+      : achieved
+      ? 1
+      : 0;
+    const payload: any = {
       id: target.id,
       user_id: userId,
       title: target.title,
-      target_amount: target.targetCount,
-      current_amount: target.currentCount,
-      period: target.period,
-      unit: target.unit,
-      category: target.category || 'Produktivitas',
-      auto_track: target.autoTrack || null,
-      is_manual: !!target.isManual,
-      completed: !!target.completed,
+      target_amount: targetAmt,
+      current_amount: savedAmt,
+      period: isSavings ? 'savings' : 'long_term',
+      unit: status,
+      category,
+      auto_track: null,
+      is_manual: true,
+      completed: achieved,
+      deadline_date: target.deadlineDate || null,
+      reminder_mode: null,
+      reminder_time: null,
+      completed_dates: [],
       updated_at: new Date().toISOString(),
-    });
+    };
+    const res = await client.from('targets').upsert(payload);
+    if (
+      res.error &&
+      (res.error.code === '42703' ||
+        res.error.message?.includes('deadline_date') ||
+        res.error.message?.includes('reminder_mode') ||
+        res.error.message?.includes('completed_dates'))
+    ) {
+      delete payload.deadline_date;
+      delete payload.reminder_mode;
+      delete payload.reminder_time;
+      delete payload.completed_dates;
+      return client.from('targets').upsert(payload);
+    }
+    return res;
   },
 
   async deleteTarget(userId: string, targetId: string) {
@@ -1592,6 +1683,37 @@ export const dbService = {
     };
   },
 
+  async deleteCalendarEvents(userId: string | undefined, eventIds: string[]) {
+    const uniqueIds = Array.from(
+      new Set(eventIds.filter((id) => typeof id === 'string' && id.trim().length > 0))
+    );
+    if (uniqueIds.length === 0) {
+      return { data: null, error: null, tableMissing: false, sessionUser: null as User | null };
+    }
+    const check = await verifyActiveSupabaseSession(userId, false);
+    if (check.ok === false) {
+      return { data: null, error: check.error, tableMissing: false, sessionUser: null as User | null };
+    }
+    const res = await check.client
+      .from('calendar_events')
+      .delete()
+      .in('id', uniqueIds)
+      .eq('user_id', check.userId);
+
+    const tableMissing = Boolean(
+      res.error &&
+        (res.error.code === 'PGRST205' ||
+          res.error.code === '42P01' ||
+          res.error.message?.includes('calendar_events'))
+    );
+
+    return {
+      ...res,
+      tableMissing,
+      sessionUser: check.sessionUser,
+    };
+  },
+
   // ============================================================================
   // PEMBERITAHUAN APLIKASI (ANNOUNCEMENTS) - ADMIN WRITE, ALL USERS READ
   // ============================================================================
@@ -1879,6 +2001,327 @@ export const dbService = {
       avatar_url: avatarUrl,
       updated_at: new Date().toISOString(),
     }).eq('id', userId);
+  },
+
+  // Ambil access token sesi Supabase aktif untuk autentikasi request API server
+  async getSupabaseAccessToken(autoProvisionIfMissing = false): Promise<string | null> {
+    if (!isSupabaseConfigured()) return null;
+    try {
+      const check = await verifyActiveSupabaseSession(undefined, autoProvisionIfMissing);
+      if (!check.ok) return null;
+      const { data } = await check.client.auth.getSession();
+      return data?.session?.access_token || null;
+    } catch {
+      return null;
+    }
+  },
+
+  // Simpan atau perbarui Web Push Subscription pengguna di tabel Supabase push_subscriptions
+  async savePushSubscription(sub: {
+    endpoint: string;
+    keys?: { p256dh?: string; auth?: string };
+    expirationTime?: number | null;
+    timezone?: string;
+    notificationPrefs?: Record<string, any>;
+  }): Promise<{
+    success: boolean;
+    action?: 'created' | 'updated';
+    reassigned?: boolean;
+    id?: string;
+    error?: string;
+  }> {
+    if (!isSupabaseConfigured()) {
+      return { success: false, error: 'Konfigurasi Supabase belum aktif.' };
+    }
+    const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint.trim() : '';
+    const cleanKey = (val: unknown) =>
+      typeof val === 'string'
+        ? val
+            .trim()
+            .replace(/^['"`]+|['"`]+$/g, '')
+            .replace(/\s+/g, '')
+        : '';
+    const p256dh = cleanKey(sub?.keys?.p256dh);
+    const authKey = cleanKey(sub?.keys?.auth);
+    if (!endpoint || !p256dh || !authKey) {
+      return { success: false, error: 'Data langganan push tidak lengkap.' };
+    }
+
+    const buildDeterministicPushIdFromEndpoint = (rawEndpoint: string): string => {
+      let h1 = 0x811c9dc5;
+      let h2 = 0x9e3779b9;
+      for (let i = 0; i < rawEndpoint.length; i += 1) {
+        const ch = rawEndpoint.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+      }
+      return `push_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}_${rawEndpoint.length}`;
+    };
+
+    try {
+      const sessionCheck = await verifyActiveSupabaseSession(undefined, true);
+      if (sessionCheck.ok === false) {
+        return { success: false, error: sessionCheck.error.message };
+      }
+
+      const { client, userId } = sessionCheck;
+      const nowIso = new Date().toISOString();
+      const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 250) : null;
+      const timezone = sub.timezone || 'Asia/Jakarta';
+      const notificationPrefs = sub.notificationPrefs || {};
+      const subscriptionObj = {
+        endpoint,
+        expirationTime: sub.expirationTime ?? null,
+        keys: { p256dh, auth: authKey },
+      };
+
+      const { data: existingRows } = await client
+        .from('push_subscriptions')
+        .select('id, user_id')
+        .eq('endpoint', endpoint)
+        .order('updated_at', { ascending: false })
+        .order('created_at', { ascending: false });
+
+      const existingPrimary =
+        Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
+      const duplicateIds = Array.isArray(existingRows)
+        ? existingRows
+            .slice(1)
+            .map((row: any) => row?.id)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+
+      if (duplicateIds.length > 0) {
+        await client.from('push_subscriptions').delete().in('id', duplicateIds);
+      }
+
+      if (existingPrimary?.id) {
+        const updatePayload: any = {
+          user_id: userId,
+          endpoint,
+          p256dh,
+          auth: authKey,
+          subscription: subscriptionObj,
+          user_agent: userAgent,
+          timezone,
+          notification_prefs: notificationPrefs,
+          is_active: true,
+          updated_at: nowIso,
+        };
+
+        let { error } = await client
+          .from('push_subscriptions')
+          .update(updatePayload)
+          .eq('id', existingPrimary.id);
+
+        if (
+          error &&
+          (error.code === '42703' ||
+            error.message?.includes('timezone') ||
+            error.message?.includes('notification_prefs'))
+        ) {
+          delete updatePayload.timezone;
+          delete updatePayload.notification_prefs;
+          const retry = await client
+            .from('push_subscriptions')
+            .update(updatePayload)
+            .eq('id', existingPrimary.id);
+          error = retry.error;
+        }
+
+        if (error) {
+          return { success: false, error: error.message };
+        }
+        return {
+          success: true,
+          action: 'updated',
+          reassigned: existingPrimary.user_id !== userId,
+          id: existingPrimary.id,
+        };
+      }
+
+      const deterministicId = buildDeterministicPushIdFromEndpoint(endpoint);
+      const payload: any = {
+        id: deterministicId,
+        user_id: userId,
+        endpoint,
+        p256dh,
+        auth: authKey,
+        subscription: subscriptionObj,
+        user_agent: userAgent,
+        timezone,
+        notification_prefs: notificationPrefs,
+        is_active: true,
+        updated_at: nowIso,
+      };
+
+      let { data: upsertedRow, error } = await client
+        .from('push_subscriptions')
+        .upsert(payload, { onConflict: 'endpoint' })
+        .select('id, user_id')
+        .maybeSingle();
+
+      if (
+        error &&
+        (error.code === '42703' ||
+          error.message?.includes('timezone') ||
+          error.message?.includes('notification_prefs'))
+      ) {
+        delete payload.timezone;
+        delete payload.notification_prefs;
+        const retry = await client
+          .from('push_subscriptions')
+          .upsert(payload, { onConflict: 'endpoint' })
+          .select('id, user_id')
+          .maybeSingle();
+        upsertedRow = retry.data;
+        error = retry.error;
+      }
+
+      // Jika endpoint pernah dimiliki user_id lain dan tertahan RLS, gunakan RPC SECURITY DEFINER
+      if (
+        error &&
+        (error.code === '42501' || error.message?.toLowerCase().includes('row-level security'))
+      ) {
+        const { data: rpcData, error: rpcError } = await client.rpc('upsert_my_push_subscription', {
+          p_endpoint: endpoint,
+          p_p256dh: p256dh,
+          p_auth: authKey,
+          p_subscription: subscriptionObj,
+          p_user_agent: userAgent,
+          p_timezone: timezone,
+          p_notification_prefs: notificationPrefs,
+        });
+        if (!rpcError && rpcData) {
+          return {
+            success: true,
+            action: rpcData.action === 'updated' ? 'updated' : 'created',
+            reassigned: Boolean(rpcData.reassigned),
+            id: typeof rpcData.id === 'string' ? rpcData.id : deterministicId,
+          };
+        }
+        error = rpcError || error;
+      }
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      return {
+        success: true,
+        action: 'created',
+        reassigned: false,
+        id: upsertedRow?.id || deterministicId,
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Gagal menyimpan langganan push ke Supabase.' };
+    }
+  },
+
+  // Perbarui preferensi notifikasi & zona waktu pada langganan push aktif pengguna
+  async updatePushNotificationPrefs(
+    notificationPrefs: Record<string, any>,
+    timezone: string
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured()) {
+      return { success: false };
+    }
+    try {
+      const sessionCheck = await verifyActiveSupabaseSession(undefined, false);
+      if (sessionCheck.ok === false) {
+        return { success: false, error: sessionCheck.error.message };
+      }
+      const { client, userId } = sessionCheck;
+      const { error } = await client
+        .from('push_subscriptions')
+        .update({
+          timezone: timezone || 'Asia/Jakarta',
+          notification_prefs: notificationPrefs || {},
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', userId)
+        .eq('is_active', true);
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message };
+    }
+  },
+
+  // Ambil daftar dedup_key notifikasi yang sudah terkirim dalam 7 hari terakhir agar client & server tidak mengirim ganda
+  async getSentPushDedupKeys(): Promise<string[]> {
+    if (!isSupabaseConfigured()) return [];
+    try {
+      const sessionCheck = await verifyActiveSupabaseSession(undefined, false);
+      if (sessionCheck.ok === false) return [];
+      const { client, userId } = sessionCheck;
+      const sinceIso = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+      const { data, error } = await client
+        .from('push_notification_logs')
+        .select('dedup_key')
+        .eq('user_id', userId)
+        .gte('sent_at', sinceIso);
+      if (error || !Array.isArray(data)) return [];
+      return data
+        .map((row: any) => (typeof row?.dedup_key === 'string' ? row.dedup_key : ''))
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  },
+
+  // Catat dedup_key notifikasi perangkat yang telah dikirim dari client agar penjadwal server tidak mengirim ulang
+  async recordSentPushDedupKey(dedupKey: string, notificationType: string): Promise<void> {
+    if (!isSupabaseConfigured() || !dedupKey) return;
+    try {
+      const sessionCheck = await verifyActiveSupabaseSession(undefined, false);
+      if (sessionCheck.ok === false) return;
+      const { client, userId } = sessionCheck;
+      const safeSuffix = dedupKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+      const id = `plog_cli_${userId.slice(0, 8)}_${safeSuffix}`;
+      await client
+        .from('push_notification_logs')
+        .upsert(
+          {
+            id,
+            user_id: userId,
+            dedup_key: dedupKey,
+            notification_type: notificationType,
+            sent_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id,dedup_key' }
+        );
+    } catch {
+      // ignore if table is missing or offline
+    }
+  },
+
+  // Hapus Web Push Subscription pengguna dari Supabase saat unsubscribe
+  async deletePushSubscription(endpoint: string): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured() || !endpoint) {
+      return { success: false };
+    }
+    try {
+      const sessionCheck = await verifyActiveSupabaseSession(undefined, false);
+      if (sessionCheck.ok === false) {
+        return { success: false, error: sessionCheck.error.message };
+      }
+      const { client, userId } = sessionCheck;
+      const { error } = await client
+        .from('push_subscriptions')
+        .delete()
+        .eq('user_id', userId)
+        .eq('endpoint', endpoint);
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Gagal menghapus langganan push di Supabase.' };
+    }
   },
 
   // Periksa status ketersediaan & jumlah baris setiap tabel di database Supabase secara jujur

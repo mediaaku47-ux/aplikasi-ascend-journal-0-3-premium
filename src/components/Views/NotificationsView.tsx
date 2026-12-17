@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
 import {
   Megaphone,
   Calendar,
@@ -8,21 +9,22 @@ import {
   Clock,
   CheckCircle2,
   RefreshCw,
-  Target,
   Flame,
   ListChecks,
   ShieldCheck,
   ChevronRight,
 } from 'lucide-react';
-import { AppAnnouncement, Habit, NavTab, TargetItem, Task, UserProfile } from '../../types';
+import { AppAnnouncement, CalendarEvent, Habit, NavTab, TargetItem, Task, UserProfile } from '../../types';
 import { User } from '@supabase/supabase-js';
 import { NotificationIllustration } from '../NotificationIllustration';
+import { UnifiedPageHeader } from '../HeaderCurveOverlay';
 import { checkIsAdminUser } from '../../utils/admin';
 import { MONTH_NAMES_ID, getDaysInMonth, toISODateString } from '../../utils/dateUtils';
 import {
   calculateMidnightCountdown,
   getMonthClosingStatus,
   isTaskActiveUpToDate,
+  parseCalendarEventTime,
 } from '../../utils/notifications';
 
 interface NotificationsViewProps {
@@ -30,6 +32,7 @@ interface NotificationsViewProps {
   tasks?: Task[];
   habits?: Habit[];
   targets?: TargetItem[];
+  calendarEvents?: CalendarEvent[];
   userProfile: UserProfile;
   currentUser?: User | null;
   isLoadingAnnouncements?: boolean;
@@ -50,6 +53,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   tasks = [],
   habits = [],
   targets = [],
+  calendarEvents = [],
   userProfile,
   currentUser,
   isLoadingAnnouncements = false,
@@ -60,6 +64,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   theme = 'light',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const isAdmin = checkIsAdminUser(currentUser, userProfile);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -156,9 +161,12 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     [habits, todayIso]
   );
 
-  const activeTargets = useMemo(
-    () => targets.filter((t) => !t.completed),
-    [targets]
+  const pendingCalendarToday = useMemo(
+    () =>
+      calendarEvents
+        .filter((ev) => !ev.completed && (ev.date || '').slice(0, 10) === todayIso)
+        .sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99')),
+    [calendarEvents, todayIso]
   );
 
   const monthClosingStatus = useMemo(
@@ -254,10 +262,13 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
   const hasOtherReminders =
     pendingHabitsToday.length > 0 ||
-    activeTargets.length > 0 ||
+    pendingCalendarToday.length > 0 ||
     monthClosingStatus.isEndOfMonth;
 
   const hasPendingReminders = showAgendaCardToday || hasOtherReminders;
+  let riseStep = 0;
+  const nextRiseClass = () =>
+    prefersReducedMotion ? '' : `dashboard-rise-item dashboard-rise-${Math.min(riseStep++, 6)}`;
 
   return (
     <div
@@ -266,9 +277,18 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
       }`}
     >
       <div className="max-w-4xl mx-auto space-y-5 pt-1 sm:pt-2">
-        {/* 1. PENGINGAT HARIAN AKTIF (AGENDA, KEBIASAAN, TARGET, TUTUP BULAN) */}
+        {/* HEADER HALAMAN PEMBERITAHUAN */}
+        <UnifiedPageHeader
+          isLight={isLight}
+          idPrefix="notif-hdr"
+          icon={<Megaphone className="w-5 h-5 sm:w-6 sm:h-6" />}
+          title="Pemberitahuan & Update"
+          subtitle="Pengingat harian dan info pembaruan."
+        />
+
+        {/* 1. PENGINGAT HARIAN AKTIF (AGENDA, KEBIASAAN, KALENDER, TUTUP BULAN) */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between px-1">
+          <div className={`flex items-center justify-between px-1 ${nextRiseClass()}`}>
             <h3 className={`text-xs font-bold uppercase tracking-wider ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
               Pengingat Aktif Hari Ini
             </h3>
@@ -279,7 +299,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
           {!hasPendingReminders && !hasNoAgendaToday ? (
             <div
-              className={`p-4 rounded-2xl border flex items-center gap-3 ${
+              className={`p-4 rounded-2xl border flex items-center gap-3 ${nextRiseClass()} ${
                 isLight
                   ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                   : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
@@ -291,11 +311,11 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
               </p>
             </div>
           ) : !hasOtherReminders && hasNoAgendaToday ? (
-            <div className="w-full">
+            <div className={`w-full ${nextRiseClass()}`}>
               <button
                 type="button"
                 onClick={() => onNavigateToTab?.('agenda')}
-                className={`w-full p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                className={`w-full p-4 rounded-2xl border text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
                   isLight
                     ? 'bg-white border-slate-200/90 hover:border-teal-400 text-slate-900 shadow-xs'
                     : 'bg-[#111827] border-white/10 hover:border-teal-500/40 text-white'
@@ -329,7 +349,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateToTab?.('agenda')}
-                  className={`p-4 rounded-2xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                  className={`p-4 rounded-2xl border text-left transition-colors flex items-start justify-between gap-3 cursor-pointer ${nextRiseClass()} ${
                     isLight
                       ? 'bg-white border-slate-200/90 hover:border-teal-400 text-slate-900 shadow-xs'
                       : 'bg-[#111827] border-white/10 hover:border-teal-500/40 text-white'
@@ -364,7 +384,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigateToTab?.('agenda')}
-                    className={`p-4 rounded-2xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer relative overflow-hidden ${
+                    className={`p-4 rounded-2xl border text-left transition-colors flex items-start justify-between gap-3 cursor-pointer relative overflow-hidden ${nextRiseClass()} ${
                       isAllAgendasCompleted
                         ? isLight
                           ? 'bg-gradient-to-br from-emerald-50 via-teal-50/70 to-white border-emerald-300 hover:border-emerald-400 text-emerald-950 shadow-sm shadow-emerald-500/10'
@@ -443,7 +463,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateToTab?.('habits')}
-                  className={`p-4 rounded-2xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                  className={`p-4 rounded-2xl border text-left transition-colors flex items-start justify-between gap-3 cursor-pointer ${nextRiseClass()} ${
                     isLight
                       ? 'bg-white border-slate-200/90 hover:border-amber-400 text-slate-900 shadow-xs'
                       : 'bg-[#111827] border-white/10 hover:border-amber-500/40 text-white'
@@ -472,45 +492,50 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 </button>
               )}
 
-              {activeTargets.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateToTab?.('targets')}
-                  className={`p-4 rounded-2xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
-                    isLight
-                      ? 'bg-white border-slate-200/90 hover:border-emerald-400 text-slate-900 shadow-xs'
-                      : 'bg-[#111827] border-white/10 hover:border-emerald-500/40 text-white'
-                  }`}
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div
-                      className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                        isLight
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                          : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                      }`}
-                    >
-                      <Target className="w-5 h-5" />
+              {pendingCalendarToday.length > 0 && (() => {
+                const firstEvent = pendingCalendarToday[0];
+                const parsedTime = parseCalendarEventTime(firstEvent?.time);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToTab?.('calendar')}
+                    className={`p-4 rounded-2xl border text-left transition-colors flex items-start justify-between gap-3 cursor-pointer ${nextRiseClass()} ${
+                      isLight
+                        ? 'bg-white border-slate-200/90 hover:border-sky-400 text-slate-900 shadow-xs'
+                        : 'bg-[#111827] border-white/10 hover:border-sky-500/40 text-white'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                          isLight
+                            ? 'bg-sky-50 border-sky-200 text-sky-700'
+                            : 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                        }`}
+                      >
+                        <Calendar className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold truncate">
+                          {pendingCalendarToday.length} Jadwal Kalender Hari Ini
+                        </p>
+                        <p className={`text-[11px] mt-0.5 line-clamp-2 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                          {parsedTime
+                            ? `Jadwal "${firstEvent.title}" pada jam ${parsedTime.formatted}. Pengingat perangkat aktif 1 jam sebelumnya.`
+                            : `Jadwal "${firstEvent.title}" dijadwalkan hari ini.`}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-bold truncate">
-                        {activeTargets.length} Target Aktif Berjalan
-                      </p>
-                      <p className={`text-[11px] mt-0.5 line-clamp-2 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                        Target terdekat: "{activeTargets[0]?.title}"
-                        {activeTargets[0]?.deadlineDate ? ` (Tenggat: ${activeTargets[0].deadlineDate})` : ''}.
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
-                </button>
-              )}
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
+                  </button>
+                );
+              })()}
 
               {monthClosingStatus.isEndOfMonth && (
                 <button
                   type="button"
                   onClick={() => onNavigateToTab?.('archive')}
-                  className={`p-4 rounded-2xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                  className={`p-4 rounded-2xl border text-left transition-colors flex items-start justify-between gap-3 cursor-pointer ${nextRiseClass()} ${
                     isLight
                       ? 'bg-amber-50/70 border-amber-300 hover:border-amber-400 text-amber-950 shadow-xs'
                       : 'bg-amber-500/10 border-amber-500/30 hover:border-amber-400/50 text-amber-100'
@@ -542,7 +567,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
         {/* 3. PENGUMUMAN & PEMBARUAN APLIKASI DARI SUPABASE */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+          <div className={`flex items-center justify-between gap-2 flex-wrap px-1 ${nextRiseClass()}`}>
             <h3 className={`text-xs font-bold uppercase tracking-wider ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
               Pengumuman &amp; Pembaruan Aplikasi ({activeAnnouncements.length})
             </h3>
@@ -578,7 +603,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
           </div>
 
           {isLoadingAnnouncements ? (
-            <div className="space-y-3" aria-busy="true" aria-label="Memuat pemberitahuan">
+            <div className={`space-y-3 ${nextRiseClass()}`} aria-busy="true" aria-label="Memuat pemberitahuan">
               {[0, 1].map((idx) => (
                 <div
                   key={idx}
@@ -598,7 +623,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             </div>
           ) : announcementsError ? (
             <div
-              className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${nextRiseClass()} ${
                 isLight
                   ? 'bg-rose-50 border-rose-200 text-rose-900'
                   : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
@@ -623,7 +648,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             </div>
           ) : activeAnnouncements.length === 0 ? (
             <div
-              className={`p-8 sm:p-10 rounded-3xl border text-center flex flex-col items-center justify-center space-y-4 shadow-xs ${
+              className={`p-8 sm:p-10 rounded-3xl border text-center flex flex-col items-center justify-center space-y-4 shadow-xs ${nextRiseClass()} ${
                 isLight
                   ? 'bg-white border-slate-200/90 text-slate-800'
                   : 'bg-[#111827]/80 border-white/10 text-white'
@@ -672,7 +697,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 return (
                   <div
                     key={ann.id}
-                    className={`p-4 sm:p-5 rounded-2xl border transition-all duration-200 shadow-xs hover:shadow-md group ${
+                    className={`p-4 sm:p-5 rounded-2xl border transition-[border-color,box-shadow] duration-200 shadow-xs hover:shadow-md group ${nextRiseClass()} ${
                       isLight
                         ? 'bg-white border-slate-200/90 text-slate-800 hover:border-teal-400/60'
                         : 'bg-[#111827] border-white/10 text-white hover:border-teal-500/40'

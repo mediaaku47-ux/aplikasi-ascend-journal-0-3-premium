@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { 
   Calendar,
   Landmark, 
@@ -8,6 +9,9 @@ import {
 } from 'lucide-react';
 import { NavTab, UserProfile, Task, Transaction, Habit, QuickNote, TargetItem, AppAnnouncement } from '../types';
 import { NexAlignHeroIllustration } from './NexAlignHeroIllustration';
+import { TargetCarouselSection } from './TargetCarouselSection';
+import { RollingCurrency, RollingNumber } from './RollingNumber';
+import { useIsDesktopViewport } from '../hooks/useIsDesktopViewport';
 
 interface AscendDesktopDashboardProps {
   userProfile?: UserProfile;
@@ -26,6 +30,8 @@ interface AscendDesktopDashboardProps {
   onNavigateToTab: (tab: NavTab) => void;
   onOpenNewEntry?: (type?: 'task' | 'habit' | 'transaction' | 'note') => void;
   theme?: 'dark' | 'light';
+  suppressTargetSharedLayout?: boolean;
+  staggerEntrance?: boolean;
 }
 
 export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
@@ -43,8 +49,26 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
   onNavigateToTab,
   onOpenNewEntry,
   theme = 'light',
+  suppressTargetSharedLayout = false,
+  staggerEntrance = false,
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const cardsRowRef = useRef<HTMLDivElement | null>(null);
+  const { scrollY } = useScroll();
+  const heroAmbientY = useTransform(scrollY, [0, 300], [0, -14]);
+  const heroGlowY = useTransform(scrollY, [0, 300], [0, 26]);
+  const heroIllusY = useTransform(scrollY, [0, 300], [0, 18]);
+  const heroIllusOpacity = useTransform(scrollY, [0, 300], [1, 0.88]);
+
+  const { scrollYProgress: cardsProgress } = useScroll({
+    target: cardsRowRef,
+    offset: ['start end', 'end start'],
+  });
+  const cardGlowY = useTransform(cardsProgress, [0, 1], [-14, 16]);
+
+  const shouldStagger = staggerEntrance && !prefersReducedMotion;
+  const isDesktopViewport = useIsDesktopViewport();
 
   const now = new Date();
 
@@ -65,15 +89,9 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
     year: 'numeric',
   }).format(now);
 
-  // Format rupiah
-  const formatRupiah = (val: number): string => {
-    return new Intl.NumberFormat('id-ID').format(Math.max(0, Math.round(val)));
-  };
-
-  // Saldo riil dari tabel wallets di Supabase
-  const formattedBalance = formatRupiah(totalBalance);
-  const formattedIncomeToday = formatRupiah(incomeToday);
-  const formattedExpenseToday = formatRupiah(expenseToday);
+  const safeBalance = Math.max(0, Math.round(totalBalance));
+  const safeIncomeToday = Math.max(0, Math.round(incomeToday));
+  const safeExpenseToday = Math.max(0, Math.round(expenseToday));
 
   // Perhitungan agenda riil dari tabel agendas di Supabase
   const activeHabitsCount = habits.length;
@@ -130,13 +148,29 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
   }, [tasks, now]);
 
   return (
-    <div className={`w-full min-h-screen p-4 sm:p-6 lg:p-8 font-sans transition-colors ${
+    <div className={`w-full min-h-[calc(100dvh-70px)] p-4 sm:p-5 lg:p-6 font-sans transition-colors ${
       isLight ? 'bg-[#EBF7F2] text-slate-900' : 'bg-[#090D16] text-white'
     }`}>
-      <div className="max-w-[1300px] mx-auto space-y-6">
+      <div className="max-w-[1300px] mx-auto space-y-5">
 
         {/* 1. SEKSI UTAMA DASHBOARD LANGSUNG PADA HALAMAN (HERO VIEW TANPA DIBUNGKUS KARTU KOTAK SEMPIT) */}
-        <div className="relative py-3 sm:py-4 transition-all duration-300">
+        <div className={`relative py-3 sm:py-4 transition-colors duration-200 ${shouldStagger ? 'dashboard-rise-item dashboard-rise-0' : ''}`}>
+          {/* Lapisan Aksen Latar Halus Berbasis GPU */}
+          <div aria-hidden="true" className="pointer-events-none absolute -inset-x-4 -inset-y-2 overflow-hidden rounded-3xl z-0">
+            <motion.div
+              style={prefersReducedMotion ? undefined : { y: heroAmbientY }}
+              className="w-72 h-72 rounded-full will-change-transform"
+            >
+              <div
+                className="w-full h-full rounded-full"
+                style={{
+                  background: isLight
+                    ? 'radial-gradient(circle, rgba(20, 184, 166, 0.1) 0%, rgba(16, 185, 129, 0.04) 48%, transparent 72%)'
+                    : 'radial-gradient(circle, rgba(45, 212, 191, 0.11) 0%, rgba(56, 189, 248, 0.05) 48%, transparent 72%)',
+                }}
+              />
+            </motion.div>
+          </div>
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
             {/* Sisi Kiri: Sapaan, Tanggal, Nama Pengguna & Teks Motivasi */}
             <div className="max-w-2xl">
@@ -177,32 +211,57 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
               </p>
             </div>
 
-            {/* Sisi Kanan: Ilustrasi Manajemen Waktu & Produktivitas */}
-            <div className="relative shrink-0 flex items-center justify-end select-none pointer-events-none max-w-[200px] sm:max-w-[240px] lg:max-w-[270px] self-center">
+            {/* Sisi Kanan: Ilustrasi Manajemen Waktu & Produktivitas + Parallax Halus */}
+            <div className="relative shrink-0 flex items-center justify-end select-none pointer-events-none max-w-[225px] sm:max-w-[265px] lg:max-w-[300px] self-center">
               {!isLight && (
-                <div 
-                  className="absolute right-0 top-1/2 -translate-y-1/2 w-48 h-48 rounded-full pointer-events-none blur-3xl opacity-25"
-                  style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.3) 0%, rgba(45, 212, 191, 0.15) 50%, transparent 70%)' }}
-                />
+                <motion.div 
+                  aria-hidden="true"
+                  style={prefersReducedMotion ? undefined : { y: heroGlowY }}
+                  className="absolute right-0 top-1/2 -translate-y-1/2 w-48 h-48 rounded-full pointer-events-none opacity-30 will-change-transform"
+                >
+                  <div
+                    className="w-full h-full rounded-full"
+                    style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.3) 0%, rgba(45, 212, 191, 0.15) 50%, transparent 70%)' }}
+                  />
+                </motion.div>
               )}
-              <NexAlignHeroIllustration 
-                isLight={isLight}
-                className="w-full h-auto max-h-[140px] sm:max-h-[160px] lg:max-h-[175px] object-contain transition-transform duration-700"
-              />
+              <motion.div
+                style={prefersReducedMotion ? undefined : { y: heroIllusY, opacity: heroIllusOpacity }}
+                className="w-full flex items-center justify-end will-change-[transform,opacity]"
+              >
+                <NexAlignHeroIllustration 
+                  isLight={isLight}
+                  className="w-full h-auto max-h-[160px] sm:max-h-[185px] lg:max-h-[205px] object-contain"
+                />
+              </motion.div>
             </div>
           </div>
         </div>
 
         {/* 2. DUA KARTU SEJAJAR BERSAMPINGAN: SALDO SISA DOMPET & RINGKASAN PEKANAN PRODUKTIVITAS */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div ref={cardsRowRef} className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
 
           {/* KARTU A: SALDO SISA DOMPET */}
-          <div className={`lg:col-span-6 rounded-[24px] p-6 sm:p-7 border relative overflow-hidden group flex flex-col justify-between transition-all duration-300 ${
+          <div className={`lg:col-span-6 rounded-[24px] p-6 sm:p-7 border relative overflow-hidden group flex flex-col justify-between transition-colors duration-200 ${
             isLight 
               ? 'bg-white border border-slate-200/90 text-slate-900 shadow-[0_6px_24px_-4px_rgba(0,0,0,0.06)] hover:shadow-lg' 
               : 'bg-[#0F172A] border border-slate-800 text-white shadow-xl hover:border-slate-700/80'
-          }`}>
-            <div>
+          } ${shouldStagger ? 'dashboard-rise-item dashboard-rise-1' : ''}`}>
+            <motion.div
+              aria-hidden="true"
+              style={prefersReducedMotion ? undefined : { y: cardGlowY }}
+              className="pointer-events-none absolute -right-10 -top-10 w-44 h-44 rounded-full will-change-transform"
+            >
+              <div
+                className="w-full h-full rounded-full"
+                style={{
+                  background: isLight
+                    ? 'radial-gradient(circle, rgba(20, 184, 166, 0.1) 0%, transparent 70%)'
+                    : 'radial-gradient(circle, rgba(45, 212, 191, 0.12) 0%, transparent 70%)',
+                }}
+              />
+            </motion.div>
+            <div className="relative z-10">
               {/* Header Kartu Saldo */}
               <div className="flex items-center gap-3.5 mb-5">
                 <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
@@ -250,7 +309,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
                     <span className={`text-3xl sm:text-4xl font-black tracking-tight font-sans ${
                       isLight ? 'text-slate-950' : 'text-white'
                     }`}>
-                      {formattedBalance}
+                      <RollingNumber value={safeBalance} rollFromZeroOnMount={false} />
                     </span>
                   </div>
                 </div>
@@ -283,7 +342,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
                   <span className={`text-xs sm:text-sm font-black font-mono ${
                     isLight ? 'text-emerald-900' : 'text-emerald-400'
                   }`}>
-                    +Rp {formattedIncomeToday}
+                    <RollingCurrency value={safeIncomeToday} currencySymbol="Rp" prefix="+" rollFromZeroOnMount={false} />
                   </span>
                 </div>
 
@@ -301,7 +360,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
                   <span className={`text-xs sm:text-sm font-black font-mono ${
                     isLight ? 'text-rose-900' : 'text-rose-400'
                   }`}>
-                    -Rp {formattedExpenseToday}
+                    <RollingCurrency value={safeExpenseToday} currencySymbol="Rp" prefix="-" rollFromZeroOnMount={false} />
                   </span>
                 </div>
               </div>
@@ -324,12 +383,26 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
           </div>
 
           {/* KARTU B: RINGKASAN PEKANAN PRODUKTIVITAS (SEBELAH SALDO) */}
-          <div className={`lg:col-span-6 rounded-[24px] p-6 sm:p-7 border relative overflow-hidden transition-all duration-300 flex flex-col justify-between ${
+          <div className={`lg:col-span-6 rounded-[24px] p-6 sm:p-7 border relative overflow-hidden transition-colors duration-200 flex flex-col justify-between ${
             isLight 
               ? 'bg-white border border-slate-200/90 text-slate-900 shadow-[0_6px_24px_-4px_rgba(0,0,0,0.06)] hover:shadow-lg' 
               : 'bg-[#0F172A] border border-slate-800 text-white shadow-xl hover:border-slate-700/80'
-          }`}>
-            <div>
+          } ${shouldStagger ? 'dashboard-rise-item dashboard-rise-2' : ''}`}>
+            <motion.div
+              aria-hidden="true"
+              style={prefersReducedMotion ? undefined : { y: cardGlowY }}
+              className="pointer-events-none absolute -right-10 -top-10 w-44 h-44 rounded-full will-change-transform"
+            >
+              <div
+                className="w-full h-full rounded-full"
+                style={{
+                  background: isLight
+                    ? 'radial-gradient(circle, rgba(16, 185, 129, 0.09) 0%, transparent 70%)'
+                    : 'radial-gradient(circle, rgba(56, 189, 248, 0.11) 0%, transparent 70%)',
+                }}
+              />
+            </motion.div>
+            <div className="relative z-10">
               {/* Header Ringkasan Pekanan */}
               <div className="flex items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2.5">
@@ -379,7 +452,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
                       </div>
                       <div className="w-full max-w-[24px] bg-slate-100 dark:bg-slate-800 rounded-t-md h-14 relative overflow-hidden flex items-end">
                         <div 
-                          className={`w-full rounded-t-md transition-all duration-500 ${
+                          className={`w-full rounded-t-md transition-[height,background-color] duration-300 ${
                             day.isToday 
                               ? 'bg-teal-500 ring-1 ring-teal-400' 
                               : isLight ? 'bg-teal-300 hover:bg-teal-400' : 'bg-teal-700/80 hover:bg-teal-600'
@@ -481,6 +554,17 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
             </div>
           </div>
 
+        </div>
+
+        {/* 3. CAROUSEL / SLIDER TARGET */}
+        <div className={shouldStagger ? 'dashboard-rise-item dashboard-rise-3' : undefined}>
+          <TargetCarouselSection
+            targets={targets}
+            currencySymbol={userProfile?.currencySymbol || 'Rp'}
+            theme={theme}
+            onNavigateToTab={onNavigateToTab}
+            enableSharedLayout={isDesktopViewport && !suppressTargetSharedLayout}
+          />
         </div>
 
       </div>

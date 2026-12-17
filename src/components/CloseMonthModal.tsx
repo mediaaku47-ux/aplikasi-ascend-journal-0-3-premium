@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { 
   X, 
   Archive, 
@@ -15,6 +16,7 @@ import { Task, Habit, Transaction, QuickNote, UserProfile, PdfReportItem } from 
 import { archiveMonthAndReset, downloadPdfReportFile } from '../lib/pdfArchiveService';
 import { triggerConfetti } from '../utils/confetti';
 import { formatCurrency } from '../utils/formatters';
+import { MONTH_NAMES_ID } from '../utils/dateUtils';
 
 interface CloseMonthModalProps {
   isOpen: boolean;
@@ -46,6 +48,7 @@ export const CloseMonthModal: React.FC<CloseMonthModalProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [stepMessage, setStepMessage] = useState<string>('');
@@ -54,12 +57,43 @@ export const CloseMonthModal: React.FC<CloseMonthModalProps> = ({
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (isOpen) {
+      setIsProcessing(false);
+      setStepMessage('');
+      setErrorMsg(null);
+      setCompletedReport(null);
+      setIsDownloadingPdf(false);
+      setDownloadErr(null);
+    }
+  }, [isOpen]);
 
-  const currentYear = userProfile.year || new Date().getFullYear();
-  const currentMonthIdx = userProfile.monthIndex ?? new Date().getMonth();
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isProcessing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isProcessing, onClose]);
+
+  const now = new Date();
+  const currentYear = userProfile.year || now.getFullYear();
+  const currentMonthIdx =
+    typeof userProfile.monthIndex === 'number' && userProfile.monthIndex >= 0 && userProfile.monthIndex <= 11
+      ? userProfile.monthIndex
+      : now.getMonth();
   const currentMonthNum = currentMonthIdx + 1;
-  const currentMonthName = userProfile.monthName || 'Bulan Berjalan';
+  const rawMonthName = (userProfile.monthName || '').trim();
+  const cleanedMonthName = rawMonthName
+    .replace(new RegExp(`\\s+${currentYear}$`), '')
+    .trim();
+  const currentMonthName =
+    !cleanedMonthName || cleanedMonthName.toLowerCase() === 'bulan berjalan'
+      ? MONTH_NAMES_ID[currentMonthIdx]
+      : cleanedMonthName;
 
   // Hitung ringkasan data
   const totalTasks = tasks.length;
@@ -110,26 +144,63 @@ export const CloseMonthModal: React.FC<CloseMonthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-4 animate-in fade-in duration-200">
-      <div 
-        className={`w-full max-w-lg rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh] ${
-          isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#111827] border-[#263449] text-white'
-        }`}
-      >
-        {/* Header Modal */}
-        <div className={`px-6 py-4.5 border-b flex items-center justify-between ${
-          isLight ? 'border-slate-200 bg-slate-50/60' : 'border-white/10 bg-white/[0.02]'
-        }`}>
-          <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border ${
-              isLight ? 'bg-teal-50 border-teal-200 text-teal-700' : 'bg-teal-500/20 border-teal-500/30 text-teal-300'
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="close-month-backdrop"
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 will-change-[opacity]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isProcessing) onClose();
+          }}
+        >
+          <motion.div
+            key="close-month-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="close-month-modal-title"
+            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.93, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={
+              prefersReducedMotion
+                ? undefined
+                : { opacity: 0, scale: 0.96, y: -5, transition: { duration: 0.13, ease: 'easeIn' } }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+            }
+            className={`w-full max-w-lg rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh] origin-top sm:origin-center will-change-[transform,opacity] ${
+              isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#111827] border-[#263449] text-white'
+            }`}
+          >
+            {/* Header Modal */}
+            <div className={`px-6 py-4.5 border-b flex items-center justify-between ${
+              isLight ? 'border-slate-200 bg-slate-50/60' : 'border-white/10 bg-white/[0.02]'
             }`}>
-              <Archive className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                Tutup &amp; Arsipkan Bulan
-              </h3>
+              <div className="flex items-center gap-3">
+                <motion.div
+                  initial={prefersReducedMotion ? false : { scale: 0.78, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center border will-change-transform ${
+                    isLight ? 'bg-teal-50 border-teal-200 text-teal-700' : 'bg-teal-500/20 border-teal-500/30 text-teal-300'
+                  }`}
+                >
+                  <Archive className="w-5 h-5" />
+                </motion.div>
+                <div>
+                  <h3 id="close-month-modal-title" className={`text-base font-bold tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
+                    Tutup &amp; Arsipkan Bulan
+                  </h3>
               <p className={`text-xs ${isLight ? 'text-slate-500' : 'text-white/50'}`}>
                 Periode: <strong className={isLight ? 'text-teal-800' : 'text-teal-300'}>{currentMonthName} {currentYear}</strong>
               </p>
@@ -357,8 +428,10 @@ export const CloseMonthModal: React.FC<CloseMonthModalProps> = ({
               </div>
             </>
           )}
-        </div>
-      </div>
-    </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

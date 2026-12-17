@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { 
   Mic, 
   MicOff, 
@@ -28,6 +29,7 @@ interface VoiceNoteRecorderModalProps {
   onApplyToForm?: (transcript: string) => void;
   theme?: 'dark' | 'light';
   title?: string;
+  sharedLayoutPrefix?: string;
 }
 
 export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
@@ -37,8 +39,14 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
   onApplyToForm,
   theme = 'dark',
   title = 'Catatan Suara Instan',
+  sharedLayoutPrefix,
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const enableSharedLayout = Boolean(sharedLayoutPrefix && !prefersReducedMotion);
+  const sharedSpring = prefersReducedMotion
+    ? { duration: 0 }
+    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.82 };
 
   const [recorderState, setRecorderState] = useState<VoiceRecorderState>({
     isRecording: false,
@@ -260,65 +268,100 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
     onClose();
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
-      <div 
-        onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-lg rounded-[28px] border shadow-2xl overflow-hidden relative transition-all duration-300 ${
-          isLight
-            ? 'bg-white border-slate-200 text-slate-900 shadow-teal-900/10'
-            : 'bg-[#0f172a] border-[#22334d] text-white shadow-cyan-950/40'
-        }`}
-      >
-        {/* Glow Aksen Atas */}
-        <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-teal-400 via-sky-500 to-indigo-500" />
-
-        {/* Header Modal */}
-        <div className={`p-5 sm:p-6 pb-4 border-b flex items-center justify-between ${
-          isLight ? 'border-slate-100 bg-slate-50/60' : 'border-white/10 bg-white/[0.02]'
-        }`}>
-          <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center border shadow-xs ${
-              recorderState.isRecording
-                ? 'bg-rose-500/20 text-rose-500 border-rose-500/30 animate-pulse'
-                : isLight
-                ? 'bg-teal-50 border-teal-200 text-teal-700'
-                : 'bg-teal-500/15 border-teal-500/30 text-teal-400'
-            }`}>
-              <Mic className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
-                <span>{title}</span>
-                {recorderState.isRecording && (
-                  <span className="flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500 border border-rose-500/30">
-                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping inline-block" />
-                    Merekam
-                  </span>
-                )}
-              </h3>
-              <p className={`text-xs font-semibold ${isLight ? 'text-slate-500' : 'text-white/60'}`}>
-                Bicara bebas tanpa mengetik, kata-kata Anda akan otomatis menjadi teks catatan.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCancel}
-            aria-label="Tutup perekam"
-            className={`p-2 rounded-xl transition-colors cursor-pointer ${
-              isLight ? 'hover:bg-slate-200/70 text-slate-500' : 'hover:bg-white/10 text-white/60'
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="voice-recorder-backdrop"
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+        >
+          <motion.div
+            layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-surface` : undefined}
+            initial={
+              enableSharedLayout || prefersReducedMotion
+                ? false
+                : { opacity: 0, scale: 0.95, y: 12 }
+            }
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={
+              enableSharedLayout
+                ? { opacity: 0, transition: { duration: 0.14 } }
+                : prefersReducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { opacity: 0, scale: 0.96, y: 8, transition: { duration: 0.16 } }
+            }
+            transition={sharedSpring}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-lg rounded-[28px] border shadow-2xl overflow-hidden relative transition-colors duration-200 ${
+              isLight
+                ? 'bg-white border-slate-200 text-slate-900 shadow-teal-900/10'
+                : 'bg-[#0f172a] border-[#22334d] text-white shadow-cyan-950/40'
             }`}
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            {/* Glow Aksen Atas */}
+            <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-teal-400 via-sky-500 to-indigo-500" />
 
-        {/* Konten Utama */}
-        <div className="p-5 sm:p-6 space-y-5">
+            {/* Header Modal */}
+            <div className={`p-5 sm:p-6 pb-4 border-b flex items-center justify-between ${
+              isLight ? 'border-slate-100 bg-slate-50/60' : 'border-white/10 bg-white/[0.02]'
+            }`}>
+              <div className="flex items-center gap-3">
+                <motion.div
+                  layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-icon` : undefined}
+                  transition={sharedSpring}
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center border shadow-xs ${
+                    recorderState.isRecording
+                      ? 'bg-rose-500/20 text-rose-500 border-rose-500/30 animate-pulse'
+                      : isLight
+                      ? 'bg-teal-50 border-teal-200 text-teal-700'
+                      : 'bg-teal-500/15 border-teal-500/30 text-teal-400'
+                  }`}
+                >
+                  <Mic className="w-5 h-5" />
+                </motion.div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
+                    <span>{title}</span>
+                    {recorderState.isRecording && (
+                      <span className="flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500 border border-rose-500/30">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping inline-block" />
+                        Merekam
+                      </span>
+                    )}
+                  </h3>
+                  <p className={`text-xs font-semibold ${isLight ? 'text-slate-500' : 'text-white/60'}`}>
+                    Bicara bebas tanpa mengetik, kata-kata Anda akan otomatis menjadi teks catatan.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCancel}
+                aria-label="Tutup perekam"
+                className={`p-2 rounded-xl transition-colors cursor-pointer ${
+                  isLight ? 'hover:bg-slate-200/70 text-slate-500' : 'hover:bg-white/10 text-white/60'
+                }`}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Konten Utama */}
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.22, delay: enableSharedLayout ? 0.08 : 0 }
+              }
+              className="p-5 sm:p-6 space-y-5"
+            >
           {/* MODE FALLBACK: KETIK / DIKTE LEWAT KEYBOARD HP */}
           {isKeyboardMode && (
             <div className="space-y-2.5">
@@ -602,8 +645,10 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
               )}
             </button>
           </div>
-        </div>
-      </div>
-    </div>
+            </motion.div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

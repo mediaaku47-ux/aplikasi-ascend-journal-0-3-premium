@@ -303,9 +303,10 @@ export const generateMonthlyReportPDFDoc = ({
     t.title,
     t.category || 'Umum',
     t.type === 'income' ? 'Pemasukan' : 
+    t.type === 'target_savings_deposit' ? 'Target Tabungan' :
     t.type === 'savings_deposit' ? 'Isi Tabungan' : 
     (t.type === 'savings_withdrawal' || t.type === 'withdrawal') ? 'Tarik Tunai' : 'Pengeluaran',
-    `${(t.type === 'income' || t.type === 'savings_deposit') ? '+' : '-'} ${formatMoney(t.amount)}`,
+    `${(t.type === 'income' || t.type === 'savings_deposit' || t.type === 'target_savings_deposit') ? '+' : '-'} ${formatMoney(t.amount)}`,
   ]);
 
   if (txRows.length === 0) {

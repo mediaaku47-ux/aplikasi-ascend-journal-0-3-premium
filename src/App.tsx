@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
+import { AnimatePresence, useReducedMotion } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
 import { MainDashboard } from './components/MainDashboard';
 import { AppEntryChoiceModal } from './components/AppEntryChoiceModal';
+import { AppSplashScreen } from './components/AppSplashScreen';
 import { TypeformOnboarding, OnboardingResult } from './components/TypeformOnboarding';
 import { authService, dbService, isValidSupabaseUserId } from './lib/supabaseService';
 import { isSupabaseConfigured } from './lib/supabase';
@@ -18,6 +20,15 @@ import {
 } from './utils/notifications';
 
 const ONBOARDING_DONE_KEY = 'ascend_typeform_onboarding_done';
+const AUTH_LOGGED_OUT_KEY = 'ascend_logged_out';
+
+const hasExplicitlyLoggedOut = (): boolean => {
+  try {
+    return localStorage.getItem(AUTH_LOGGED_OUT_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
 
 const getOnboardingStorageKey = (userId?: string): string => {
   if (userId && userId !== 'local-default-user') {
@@ -26,17 +37,8 @@ const getOnboardingStorageKey = (userId?: string): string => {
   return ONBOARDING_DONE_KEY;
 };
 
-const getFocusGreetingSubtitle = (focus?: OnboardingFocus): string => {
-  switch (focus) {
-    case 'productivity':
-      return 'Fokus hari ini: atur agenda & tuntaskan target harian Anda.';
-    case 'habits':
-      return 'Fokus hari ini: jaga konsistensi rutinitas & streak kebiasaan Anda.';
-    case 'finance':
-      return 'Fokus hari ini: pantau pemasukan, pengeluaran, dan target tabungan.';
-    default:
-      return 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.';
-  }
+const getFocusGreetingSubtitle = (_focus?: OnboardingFocus): string => {
+  return 'Bangun kebiasaan dan capai tujuan.';
 };
 
 const hasCompletedOnboardingForUser = (
@@ -79,8 +81,21 @@ const getFallbackDefaultUser = (): SupabaseUser => {
 
 export default function App() {
   const { isInstalled } = usePWAInstall();
+  const prefersReducedMotion = useReducedMotion();
+  const [showSplash, setShowSplash] = useState<boolean>(true);
+
+  useEffect(() => {
+    const splashDurationMs = prefersReducedMotion ? 280 : 1050;
+    const timer = window.setTimeout(() => {
+      setShowSplash(false);
+    }, splashDurationMs);
+    return () => window.clearTimeout(timer);
+  }, [prefersReducedMotion]);
 
   const [currentUser, setCurrentUser] = useState<SupabaseUser>(() => {
+    if (hasExplicitlyLoggedOut()) {
+      return getFallbackDefaultUser();
+    }
     try {
       const cached = localStorage.getItem('journalstream_current_user');
       if (cached) {
@@ -93,6 +108,9 @@ export default function App() {
   });
 
   const [currentProfile, setCurrentProfile] = useState<UserProfile | null>(() => {
+    if (hasExplicitlyLoggedOut()) {
+      return null;
+    }
     try {
       const cached = localStorage.getItem('journalstream_user_profile');
       return cached ? sanitizeCachedProfile(JSON.parse(cached)) : null;
@@ -103,7 +121,8 @@ export default function App() {
 
   const [isAuthFlowOpen, setIsAuthFlowOpen] = useState<boolean>(() => {
     try {
-      const hasCompleted = localStorage.getItem('journalstream_has_completed_welcome');
+      if (hasExplicitlyLoggedOut()) return true;
+      const hasCompleted = localStorage.getItem('journalstream_has_completed_welcome') === 'true';
       return !hasCompleted;
     } catch {
       return true;
@@ -112,6 +131,7 @@ export default function App() {
 
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(() => {
     try {
+      if (hasExplicitlyLoggedOut()) return false;
       const hasCompletedWelcome =
         localStorage.getItem('journalstream_has_completed_welcome') === 'true';
       if (!hasCompletedWelcome) return false;
@@ -170,10 +190,10 @@ export default function App() {
 
     const syncSessionInBackground = async () => {
       try {
-        if (!isSupabaseConfigured()) return;
+        if (!isSupabaseConfigured() || hasExplicitlyLoggedOut()) return;
 
         const session = await authService.getSession().catch(() => null);
-        if (!isMounted || !session?.user) return;
+        if (!isMounted || !session?.user || hasExplicitlyLoggedOut()) return;
 
         setCurrentUser(session.user);
         try {
@@ -186,7 +206,7 @@ export default function App() {
           session.user.user_metadata?.full_name || session.user.user_metadata?.name
         ).catch(() => null);
 
-        if (isMounted && profile) {
+        if (isMounted && profile && !hasExplicitlyLoggedOut()) {
           let mergedProfile: UserProfile = profile;
           setCurrentProfile((prev) => {
             mergedProfile = {
@@ -218,7 +238,7 @@ export default function App() {
     try {
       unsubscribe = authService.onAuthStateChange(async (user) => {
         if (!isMounted) return;
-        if (user) {
+        if (user && !hasExplicitlyLoggedOut()) {
           setCurrentUser(user);
           try {
             localStorage.setItem('journalstream_current_user', JSON.stringify(sanitizeCachedUser(user)));
@@ -226,7 +246,10 @@ export default function App() {
 
           const hasCompletedPreviously = (() => {
             try {
-              return localStorage.getItem('journalstream_has_completed_welcome') === 'true';
+              return (
+                !hasExplicitlyLoggedOut() &&
+                localStorage.getItem('journalstream_has_completed_welcome') === 'true'
+              );
             } catch {
               return false;
             }
@@ -311,6 +334,7 @@ export default function App() {
         setNeedsOnboarding(shouldRunOnboarding);
         setIsAuthFlowOpen(false);
         try {
+          localStorage.removeItem(AUTH_LOGGED_OUT_KEY);
           localStorage.setItem('journalstream_has_completed_welcome', 'true');
         } catch {}
 
@@ -332,6 +356,7 @@ export default function App() {
   ) => {
     setCurrentUser(user);
     try {
+      localStorage.removeItem(AUTH_LOGGED_OUT_KEY);
       localStorage.setItem('journalstream_current_user', JSON.stringify(sanitizeCachedUser(user)));
     } catch {}
     if (initialProf) {
@@ -356,6 +381,7 @@ export default function App() {
 
   const handleContinueAsGuest = () => {
     try {
+      localStorage.removeItem(AUTH_LOGGED_OUT_KEY);
       localStorage.setItem('journalstream_current_user', JSON.stringify(currentUser));
       let createdAt = localStorage.getItem('ascend_account_created_at');
       if (!createdAt || createdAt === '2026-01-01T00:00:00.000Z') {
@@ -457,23 +483,29 @@ export default function App() {
   // Keluar dari akun (Logout)
   const handleLogout = async () => {
     try {
+      localStorage.setItem(AUTH_LOGGED_OUT_KEY, 'true');
+      localStorage.removeItem('journalstream_current_user');
+      localStorage.removeItem('journalstream_user_profile');
+      localStorage.removeItem('journalstream_has_completed_welcome');
+      localStorage.removeItem(ONBOARDING_DONE_KEY);
+      clearDevicePermissionsOnboardingPassed();
+    } catch {}
+
+    setCurrentUser(getFallbackDefaultUser());
+    setCurrentProfile(null);
+    setShowEntryChoiceModal(false);
+    setPendingWelcomeToast(null);
+    setPendingForceOnboarding(false);
+    setNeedsOnboarding(false);
+    setIsAuthFlowOpen(true);
+
+    try {
       await authService.signOut();
     } catch (err) {
       console.warn('Sign out error:', err);
     } finally {
-      setCurrentUser(getFallbackDefaultUser());
-      setCurrentProfile(null);
-      setShowEntryChoiceModal(false);
-      setPendingWelcomeToast(null);
-      setPendingForceOnboarding(false);
-      setNeedsOnboarding(false);
-      setIsAuthFlowOpen(true);
       try {
-        localStorage.removeItem('journalstream_current_user');
-        localStorage.removeItem('journalstream_user_profile');
-        localStorage.removeItem('journalstream_has_completed_welcome');
-        localStorage.removeItem(ONBOARDING_DONE_KEY);
-        clearDevicePermissionsOnboardingPassed();
+        localStorage.setItem(AUTH_LOGGED_OUT_KEY, 'true');
       } catch {}
       showToast('Berhasil keluar dari akun. Sampai jumpa kembali!');
     }
@@ -481,6 +513,10 @@ export default function App() {
 
   return (
     <>
+      <AnimatePresence>
+        {showSplash && <AppSplashScreen key="ascend-splash" />}
+      </AnimatePresence>
+
       {/* 1. Layar Sambutan & Auth Flow (Welcome Splash -> Login / Register) */}
       {isAuthFlowOpen ? (
         <AuthScreen

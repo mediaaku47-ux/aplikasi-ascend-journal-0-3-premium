@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { CalendarEvent } from '../../types';
 import {
   CATEGORY_LABEL_SUGGESTIONS,
@@ -8,6 +9,11 @@ import {
   parseCalendarCategory,
   serializeCalendarCategory,
 } from '../../lib/calendarCategories';
+import { UnifiedPageHeader } from '../HeaderCurveOverlay';
+import {
+  isCalendarEventFromEndedOrClosedMonth,
+  splitExpiredAndActiveCalendarEvents,
+} from '../../utils/notifications';
 
 interface EventCalendarViewProps {
   events: CalendarEvent[];
@@ -113,6 +119,7 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
   theme = 'light',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
   const today = useMemo(() => new Date(), []);
   const todayIso = useMemo(() => formatLocalIsoDate(today), [today]);
 
@@ -134,15 +141,41 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
   const [formDescription, setFormDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [poppingAddBtn, setPoppingAddBtn] = useState<'top' | 'timeline' | 'day' | null>(null);
+  const popResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) {
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModalOpen, isSaving]);
 
   // Konfirmasi hapus inline (tanpa window.confirm)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Pastikan jadwal dari bulan yang sudah selesai atau ditutup tidak pernah tampil pada kalender maupun kartu
+  const activeEvents = useMemo(() => {
+    return splitExpiredAndActiveCalendarEvents(events).activeEvents;
+  }, [events]);
+
   // Kelompokkan acara per tanggal YYYY-MM-DD
   const eventsByDate = useMemo(() => {
     const map: Record<string, CalendarEvent[]> = {};
-    events.forEach((ev) => {
+    activeEvents.forEach((ev) => {
       const key = (ev.date || '').slice(0, 10);
       if (!key) return;
       if (!map[key]) map[key] = [];
@@ -155,7 +188,7 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
       });
     });
     return map;
-  }, [events]);
+  }, [activeEvents]);
 
   // Susun 42 sel (6 minggu x 7 hari) atau 35 sel bila cukup untuk grid kalender bulanan
   const calendarCells = useMemo(() => {
@@ -192,6 +225,7 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
   }, [eventsByDate, selectedDate]);
 
   const isSelectedDatePast = selectedDate < todayIso;
+  const isSelectedDateMonthClosedOrEnded = isCalendarEventFromEndedOrClosedMonth(selectedDate);
 
   // Grup tanggal kronologis (hanya tanggal yang memiliki agenda, urut dari paling awal/terdekat ke terbaru)
   const timelineDateGroups = useMemo(() => {
@@ -222,7 +256,7 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
   const usedLegendItems = useMemo(() => {
     const seen = new Set<string>();
     const items: Array<{ key: string; dotClass: string; label: string }> = [];
-    events.forEach((ev) => {
+    activeEvents.forEach((ev) => {
       const parsed = parseCalendarCategory(ev.category);
       const displayLabel = parsed.label || parsed.color.name;
       const key = `${parsed.colorId}::${displayLabel.toLowerCase()}`;
@@ -232,17 +266,17 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
       }
     });
     return items.slice(0, 6);
-  }, [events]);
+  }, [activeEvents]);
 
   const labelSuggestions = useMemo(() => {
     const set = new Set<string>();
-    events.forEach((ev) => {
+    activeEvents.forEach((ev) => {
       const parsed = parseCalendarCategory(ev.category);
       if (parsed.label) set.add(parsed.label);
     });
     CATEGORY_LABEL_SUGGESTIONS.forEach((item) => set.add(item));
     return Array.from(set);
-  }, [events]);
+  }, [activeEvents]);
 
   const matchingLabelSuggestions = useMemo(() => {
     const query = formCategoryLabel.trim().toLowerCase();
@@ -278,7 +312,16 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
     }
   };
 
-  const openAddModal = (targetDate?: string) => {
+  const openAddModal = (targetDate?: string, sourceBtn: 'top' | 'timeline' | 'day' = 'top') => {
+    if (!prefersReducedMotion) {
+      setPoppingAddBtn(sourceBtn);
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+      popResetTimerRef.current = window.setTimeout(() => {
+        setPoppingAddBtn(null);
+      }, 220);
+    }
     setEditingEventId(null);
     setFormTitle('');
     setFormDate(targetDate || selectedDate || todayIso);
@@ -303,8 +346,53 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
     setIsModalOpen(true);
   };
 
+  const editingEvent = useMemo(
+    () => (editingEventId ? activeEvents.find((item) => item.id === editingEventId) : undefined),
+    [editingEventId, activeEvents]
+  );
+
+  const hasEventChanges = useMemo(() => {
+    if (!editingEventId || !editingEvent) return true;
+    const initialParsed = parseCalendarCategory(editingEvent.category);
+    const initialTitle = editingEvent.title.trim();
+    const initialDate = (editingEvent.date || '').slice(0, 10).trim();
+    const initialTime = (editingEvent.time || '').trim();
+    const initialColor = initialParsed.colorId;
+    const initialCategoryLabel = initialParsed.label.trim();
+    const initialDescription = (editingEvent.description || '').trim();
+
+    return (
+      formTitle.trim() !== initialTitle ||
+      formDate.trim() !== initialDate ||
+      formTime.trim() !== initialTime ||
+      formColor !== initialColor ||
+      formCategoryLabel.trim() !== initialCategoryLabel ||
+      formDescription.trim() !== initialDescription
+    );
+  }, [
+    editingEventId,
+    editingEvent,
+    formTitle,
+    formDate,
+    formTime,
+    formColor,
+    formCategoryLabel,
+    formDescription,
+  ]);
+
+  const canSubmitEvent = useMemo(() => {
+    const cleanTitle = formTitle.trim();
+    const cleanDate = formDate.trim();
+    if (!cleanTitle) return false;
+    if (!cleanDate || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return false;
+    if (isCalendarEventFromEndedOrClosedMonth(cleanDate)) return false;
+    if (editingEventId && !hasEventChanges) return false;
+    return true;
+  }, [formTitle, formDate, editingEventId, hasEventChanges]);
+
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving || (editingEventId && !hasEventChanges)) return;
     const cleanTitle = formTitle.trim();
     const cleanDate = formDate.trim();
     if (!cleanTitle) {
@@ -315,11 +403,15 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
       setFormError('Tanggal acara wajib diisi.');
       return;
     }
+    if (isCalendarEventFromEndedOrClosedMonth(cleanDate)) {
+      setFormError('Bulan untuk tanggal tersebut sudah berakhir atau ditutup. Pilih tanggal pada bulan aktif atau mendatang.');
+      return;
+    }
 
     setIsSaving(true);
     setFormError(null);
 
-    const existing = editingEventId ? events.find((item) => item.id === editingEventId) : undefined;
+    const existing = editingEventId ? activeEvents.find((item) => item.id === editingEventId) : undefined;
     const payload: CalendarEvent = {
       id: editingEventId || `cal_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       userId: existing?.userId,
@@ -443,34 +535,23 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
   return (
     <div className="space-y-5 pb-28 md:pb-12 max-w-6xl mx-auto">
       {/* 1. HEADER */}
-      <div className="space-y-1">
-        <div className="flex items-center gap-2.5">
-          <div
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-              isLight
-                ? 'bg-emerald-50 border-emerald-200 text-[#003B2F]'
-                : 'bg-teal-500/15 border-teal-500/30 text-teal-300'
-            }`}
-          >
-            {/* Inline SVG Calendar Icon */}
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="18" rx="3" />
-              <line x1="16" y1="2" x2="16" y2="6" />
-              <line x1="8" y1="2" x2="8" y2="6" />
-              <line x1="3" y1="10" x2="21" y2="10" />
-              <circle cx="8" cy="15" r="1" fill="currentColor" stroke="none" />
-              <circle cx="12" cy="15" r="1" fill="currentColor" stroke="none" />
-              <circle cx="16" cy="15" r="1" fill="currentColor" stroke="none" />
-            </svg>
-          </div>
-          <h1 className={`text-xl sm:text-2xl font-black tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
-            Kalender Jadwal Acara
-          </h1>
-        </div>
-        <p className={`text-xs sm:text-sm ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-          Atur webinar, deadline penting, dan agenda pribadi Anda secara terstruktur.
-        </p>
-      </div>
+      <UnifiedPageHeader
+        isLight={isLight}
+        idPrefix="calendar-hdr"
+        icon={
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="3" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+            <circle cx="8" cy="15" r="1" fill="currentColor" stroke="none" />
+            <circle cx="12" cy="15" r="1" fill="currentColor" stroke="none" />
+            <circle cx="16" cy="15" r="1" fill="currentColor" stroke="none" />
+          </svg>
+        }
+        title="Kalender Jadwal Acara"
+        subtitle="Atur jadwal, webinar, dan agenda penting."
+      />
 
       {/* Banner Non-blocking jika tabel Supabase belum dijalankan */}
       {tableMissing && (
@@ -525,25 +606,51 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
         {/* KIRI: TOMBOL TAMBAH PANJANG DI ATAS KARTU KALENDER BULANAN */}
         <div className="lg:col-span-6 space-y-3">
           {/* Tombol Panjang Penuh di Atas Kalender */}
-          <button
+          <motion.button
             type="button"
-            onClick={() => openAddModal(selectedDate)}
-            className={`w-full min-h-[48px] px-5 py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99] shadow-sm ${
+            onClick={() => openAddModal(isSelectedDateMonthClosedOrEnded ? todayIso : selectedDate, 'top')}
+            whileHover={prefersReducedMotion ? undefined : { scale: 1.01 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+            }
+            className={`w-full min-h-[48px] px-5 py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer shadow-sm will-change-transform ${
               isLight
                 ? 'bg-[#003B2F] hover:bg-[#002e24] text-white'
                 : 'bg-teal-400 hover:bg-teal-300 text-slate-950'
             }`}
           >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
+            <motion.span
+              aria-hidden="true"
+              className="inline-flex items-center justify-center shrink-0 will-change-transform"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : poppingAddBtn === 'top'
+                  ? { scale: [1, 1.3, 1], rotate: [0, 90, 90] }
+                  : { scale: 1, rotate: 0 }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </motion.span>
             <span className="truncate">
-              {isSelectedDatePast
-                ? `Tambah Riwayat Acara (${formatReadableDateId(selectedDate)})`
-                : `Tambah Acara (${formatReadableDateId(selectedDate)})`}
+              {isSelectedDateMonthClosedOrEnded
+                ? 'Tambah Acara Bulan Aktif'
+                : isSelectedDatePast
+                  ? `Tambah Riwayat Acara (${formatReadableDateId(selectedDate)})`
+                  : `Tambah Acara (${formatReadableDateId(selectedDate)})`}
             </span>
-          </button>
+          </motion.button>
 
           <section className={`rounded-xl p-4 sm:p-6 ${cardClass}`}>
           {/* Navigasi Bulan Terpusat */}
@@ -914,21 +1021,45 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
                       Tambahkan jadwal acara pertama Anda untuk menampilkannya secara kronologis di timeline.
                     </p>
                   </div>
-                  <button
+                  <motion.button
                     type="button"
-                    onClick={() => openAddModal(selectedDate)}
-                    className={`min-h-[40px] px-4 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    onClick={() => openAddModal(selectedDate, 'timeline')}
+                    whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+                    }
+                    className={`min-h-[40px] px-4 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer will-change-transform ${
                       isLight
                         ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
                         : 'bg-white/10 border-white/15 text-white hover:bg-white/15'
                     }`}
                   >
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <line x1="12" y1="5" x2="12" y2="19" />
-                      <line x1="5" y1="12" x2="19" y2="12" />
-                    </svg>
+                    <motion.span
+                      aria-hidden="true"
+                      className="inline-flex items-center justify-center will-change-transform"
+                      animate={
+                        prefersReducedMotion
+                          ? undefined
+                          : poppingAddBtn === 'timeline'
+                          ? { scale: [1, 1.3, 1], rotate: [0, 90, 90] }
+                          : { scale: 1, rotate: 0 }
+                      }
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                      }
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                    </motion.span>
                     <span>Tambah Acara</span>
-                  </button>
+                  </motion.button>
                 </div>
               ) : (
                 <div className="pt-1">
@@ -1237,29 +1368,61 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
               </div>
               <div className="space-y-1">
                 <p className={`text-sm font-bold ${isLight ? 'text-slate-800' : 'text-white'}`}>
-                  {isSelectedDatePast ? 'Tidak Ada Riwayat Acara' : 'Jadwal Masih Kosong'}
+                  {isSelectedDateMonthClosedOrEnded
+                    ? 'Bulan Sudah Berakhir / Ditutup'
+                    : isSelectedDatePast
+                      ? 'Tidak Ada Riwayat Acara'
+                      : 'Jadwal Masih Kosong'}
                 </p>
                 <p className={`text-xs max-w-xs mx-auto ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                  {isSelectedDatePast
-                    ? 'Tanggal ini sudah lewat dan belum memiliki catatan acara. Anda tetap bisa menambahkannya untuk riwayat.'
-                    : 'Tambahkan webinar, deadline proyek, atau agenda pribadi untuk tanggal ini.'}
+                  {isSelectedDateMonthClosedOrEnded
+                    ? 'Jadwal dari bulan yang sudah selesai atau telah ditutup otomatis dihapus dari kalender dan daftar kartu.'
+                    : isSelectedDatePast
+                      ? 'Tanggal ini sudah lewat dan belum memiliki catatan acara. Anda tetap bisa menambahkannya untuk riwayat.'
+                      : 'Tambahkan webinar, deadline proyek, atau agenda pribadi untuk tanggal ini.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => openAddModal(selectedDate)}
-                className={`min-h-[42px] px-4 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
-                    : 'bg-white/10 border-white/15 text-white hover:bg-white/15'
-                }`}
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                <span>Tambah Acara di Tanggal Ini</span>
-              </button>
+              {!isSelectedDateMonthClosedOrEnded && (
+                <motion.button
+                  type="button"
+                  onClick={() => openAddModal(selectedDate, 'day')}
+                  whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+                  }
+                  className={`min-h-[42px] px-4 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer will-change-transform ${
+                    isLight
+                      ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                      : 'bg-white/10 border-white/15 text-white hover:bg-white/15'
+                  }`}
+                >
+                  <motion.span
+                    aria-hidden="true"
+                    className="inline-flex items-center justify-center will-change-transform"
+                    animate={
+                      prefersReducedMotion
+                        ? undefined
+                        : poppingAddBtn === 'day'
+                        ? { scale: [1, 1.3, 1], rotate: [0, 90, 90] }
+                        : { scale: 1, rotate: 0 }
+                    }
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                    }
+                  >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                  </motion.span>
+                  <span>Tambah Acara di Tanggal Ini</span>
+                </motion.button>
+              )}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -1426,47 +1589,73 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
       </div>
 
       {/* 4. MODAL TAMBAH / EDIT ACARA */}
-      {isModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => !isSaving && setIsModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="calendar-event-modal-title"
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh] ${
-              isLight
-                ? 'bg-white border-slate-200 text-slate-900'
-                : 'bg-[#111827] border-[#263449] text-white'
-            }`}
+      <AnimatePresence>
+        {isModalOpen && (
+          <motion.div
+            key="calendar-event-backdrop"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
+            className="fixed inset-0 z-50 bg-slate-950/75 flex items-end sm:items-center justify-center p-0 sm:p-4 will-change-[opacity]"
+            onClick={() => !isSaving && setIsModalOpen(false)}
           >
-            {/* Header Modal */}
-            <div
-              className={`px-5 py-4 border-b flex items-center justify-between ${
-                isLight ? 'border-slate-200 bg-slate-50/70' : 'border-white/10 bg-white/[0.02]'
+            <motion.div
+              key="calendar-event-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="calendar-event-modal-title"
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? undefined
+                  : { opacity: 0, scale: 0.96, y: 6, transition: { duration: 0.13, ease: 'easeIn' } }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[90vh] origin-bottom sm:origin-top will-change-[transform,opacity] ${
+                isLight
+                  ? 'bg-white border-slate-200 text-slate-900'
+                  : 'bg-[#111827] border-[#263449] text-white'
               }`}
             >
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center ${
-                    isLight
-                      ? 'bg-emerald-50 border-emerald-200 text-[#003B2F]'
-                      : 'bg-teal-500/15 border-teal-500/30 text-teal-300'
-                  }`}
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="18" rx="3" />
-                    <line x1="16" y1="2" x2="16" y2="6" />
-                    <line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                  </svg>
+              {/* Header Modal */}
+              <div
+                className={`px-5 py-4 border-b flex items-center justify-between ${
+                  isLight ? 'border-slate-200 bg-slate-50/70' : 'border-white/10 bg-white/[0.02]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { scale: 0.78, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                    }
+                    className={`w-9 h-9 rounded-xl border flex items-center justify-center will-change-transform ${
+                      isLight
+                        ? 'bg-emerald-50 border-emerald-200 text-[#003B2F]'
+                        : 'bg-teal-500/15 border-teal-500/30 text-teal-300'
+                    }`}
+                  >
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="3" y="4" width="18" height="18" rx="3" />
+                      <line x1="16" y1="2" x2="16" y2="6" />
+                      <line x1="8" y1="2" x2="8" y2="6" />
+                      <line x1="3" y1="10" x2="21" y2="10" />
+                    </svg>
+                  </motion.div>
+                  <h2 id="calendar-event-modal-title" className="text-base sm:text-lg font-extrabold">
+                    {editingEventId ? 'Edit Jadwal Acara' : 'Tambah Jadwal Acara'}
+                  </h2>
                 </div>
-                <h2 id="calendar-event-modal-title" className="text-base sm:text-lg font-extrabold">
-                  {editingEventId ? 'Edit Jadwal Acara' : 'Tambah Jadwal Acara'}
-                </h2>
-              </div>
 
               <button
                 type="button"
@@ -1528,11 +1717,15 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
                           : 'bg-white/5 border-white/15 text-white focus:border-teal-400'
                     }`}
                   />
-                  {formDate && formDate < todayIso && (
-                    <p className={`mt-1.5 text-[11px] font-medium leading-snug ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
-                      Tanggal ini sudah lewat — tetap dapat disimpan sebagai catatan riwayat.
+                  {formDate && isCalendarEventFromEndedOrClosedMonth(formDate) ? (
+                    <p className={`mt-1.5 text-[11px] font-medium leading-snug ${isLight ? 'text-rose-600' : 'text-rose-300'}`}>
+                      Bulan untuk tanggal ini sudah berakhir atau ditutup — pilih tanggal di bulan berjalan atau mendatang.
                     </p>
-                  )}
+                  ) : formDate && formDate < todayIso ? (
+                    <p className={`mt-1.5 text-[11px] font-medium leading-snug ${isLight ? 'text-amber-700' : 'text-amber-300'}`}>
+                      Tanggal ini sudah lewat — tetap dapat disimpan sebagai catatan riwayat bulan ini.
+                    </p>
+                  ) : null}
                 </div>
 
                 <div>
@@ -1674,8 +1867,10 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSaving}
-                  className={`min-h-[44px] px-5 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60 transition-colors ${
+                  disabled={isSaving || !canSubmitEvent}
+                  className={`min-h-[44px] px-5 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-45 ${
+                    isSaving ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed'
+                  } transition-colors ${
                     isLight
                       ? 'bg-[#003B2F] hover:bg-[#002e24] text-white'
                       : 'bg-teal-400 hover:bg-teal-300 text-slate-950'
@@ -1684,10 +1879,11 @@ export const EventCalendarView: React.FC<EventCalendarViewProps> = ({
                   {isSaving ? 'Menyimpan...' : editingEventId ? 'Simpan Perubahan' : 'Simpan Acara'}
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

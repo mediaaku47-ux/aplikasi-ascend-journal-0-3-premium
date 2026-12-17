@@ -16,7 +16,7 @@ createRoot(document.getElementById('root')!).render(
 if (typeof window !== 'undefined' && 'caches' in window) {
   caches.keys().then((keys) => {
     for (const key of keys) {
-      if (key !== 'ascend-journal-pwa-v26') {
+      if (key !== 'ascend-journal-pwa-v31') {
         caches.delete(key);
       }
     }

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { 
   Download, 
   Trash2, 
@@ -35,6 +36,7 @@ export const PdfArchiveView: React.FC<PdfArchiveViewProps> = ({
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
 
   const [reports, setReports] = useState<PdfReportItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -43,6 +45,29 @@ export const PdfArchiveView: React.FC<PdfArchiveViewProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [deletingReport, setDeletingReport] = useState<PdfReportItem | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [isCloseMonthPopping, setIsCloseMonthPopping] = useState(false);
+  const popResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenCloseMonthWithPop = () => {
+    if (!prefersReducedMotion) {
+      setIsCloseMonthPopping(true);
+      if (popResetTimerRef.current !== null) {
+        window.clearTimeout(popResetTimerRef.current);
+      }
+      popResetTimerRef.current = window.setTimeout(() => {
+        setIsCloseMonthPopping(false);
+      }, 220);
+    }
+    onOpenCloseMonthModal();
+  };
 
   const effectiveUserId = userId || 'guest_user';
 
@@ -206,18 +231,42 @@ export const PdfArchiveView: React.FC<PdfArchiveViewProps> = ({
             </button>
 
             {reports.length > 0 && (
-              <button
+              <motion.button
                 type="button"
-                onClick={onOpenCloseMonthModal}
-                className={`px-5 py-3 rounded-2xl text-xs font-black text-white shadow-md hover:shadow-lg transition-all cursor-pointer active:scale-95 flex items-center gap-2 ${
+                onClick={handleOpenCloseMonthWithPop}
+                whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+                }
+                className={`px-5 py-3 rounded-2xl text-xs font-black text-white shadow-md hover:shadow-lg transition-colors duration-150 cursor-pointer flex items-center gap-2 will-change-transform ${
                   isLight
                     ? 'bg-[#003B2F] hover:bg-[#002e24]'
                     : 'bg-gradient-to-r from-teal-600 via-sky-600 to-indigo-600 hover:from-teal-700 hover:via-sky-700 hover:to-indigo-700'
                 }`}
               >
-                <Archive className="w-4 h-4" />
+                <motion.span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center will-change-transform"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : isCloseMonthPopping
+                      ? { scale: [1, 1.28, 1], rotate: [0, -8, 0] }
+                      : { scale: 1, rotate: 0 }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                  }
+                >
+                  <Archive className="w-4 h-4" />
+                </motion.span>
                 <span>Tutup &amp; Arsipkan Bulan Ini</span>
-              </button>
+              </motion.button>
             )}
           </div>
         </div>
@@ -346,15 +395,40 @@ export const PdfArchiveView: React.FC<PdfArchiveViewProps> = ({
           <h4 className={`text-base font-bold mb-5 ${isLight ? 'text-slate-900' : 'text-white'}`}>
             Belum Ada Arsip Laporan Bulanan
           </h4>
-          <button
+          <motion.button
             type="button"
-            onClick={onOpenCloseMonthModal}
-            className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-md cursor-pointer transition-all ${
+            onClick={handleOpenCloseMonthWithPop}
+            whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 460, damping: 28, mass: 0.7 }
+            }
+            className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-md cursor-pointer transition-colors duration-150 inline-flex items-center gap-2 will-change-transform ${
               isLight ? 'bg-[#003B2F] hover:bg-[#002e24]' : 'bg-teal-600 hover:bg-teal-700'
             }`}
           >
-            Arsipkan Bulan Sekarang
-          </button>
+            <motion.span
+              aria-hidden="true"
+              className="inline-flex items-center justify-center will-change-transform"
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : isCloseMonthPopping
+                  ? { scale: [1, 1.28, 1], rotate: [0, -8, 0] }
+                  : { scale: 1, rotate: 0 }
+              }
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+              }
+            >
+              <Archive className="w-4 h-4" />
+            </motion.span>
+            <span>Arsipkan Bulan Sekarang</span>
+          </motion.button>
         </div>
       ) : filteredReports.length === 0 ? (
         <div className={`p-10 text-center rounded-3xl border ${

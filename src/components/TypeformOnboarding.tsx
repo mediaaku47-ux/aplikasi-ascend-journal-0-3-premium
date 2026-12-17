@@ -28,6 +28,7 @@ import {
   requestMicrophoneAndCameraPermissions,
   saveNotificationSettings,
   setDismissedPermissionPrompt,
+  subscribeToWebPush,
 } from '../utils/notifications';
 
 export interface OnboardingResult {
@@ -79,6 +80,9 @@ const FOCUS_OPTIONS: FocusOption[] = [
 ];
 
 const TOTAL_FORM_STEPS = 4; // 0: Notifikasi, 1: Nama, 2: Fokus, 3: Selesai
+
+const NEUTRAL_NOTIF_SKIPPED_STATUS =
+  'Notifikasi perangkat dilewati. Pengingat dalam aplikasi tetap berjalan dan dapat diaktifkan kapan saja di Pengaturan.';
 
 const isPlaceholderName = (raw?: string): boolean => {
   if (!raw) return true;
@@ -142,7 +146,9 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
   const [micState, setMicState] = useState<MediaPermissionState>('prompt');
   const [camState, setCamState] = useState<MediaPermissionState>('prompt');
   const [hasAttemptedPermission, setHasAttemptedPermission] = useState<boolean>(false);
-  const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
+  const [permissionNotice, setPermissionNotice] = useState<string | null>(() =>
+    getNotificationPermissionStatus() === 'denied' ? NEUTRAL_NOTIF_SKIPPED_STATUS : null
+  );
   const [isRequestingPermission, setIsRequestingPermission] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -179,6 +185,8 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
     setNotificationPermission(liveNotif);
     if (liveNotif === 'granted') {
       setReminderEnabled(true);
+    } else if (liveNotif === 'denied') {
+      setReminderEnabled(false);
     }
     try {
       const mediaStatus = await getMicrophoneAndCameraPermissionStatus();
@@ -186,6 +194,11 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
       setCamGranted(mediaStatus.camera);
       setMicState(mediaStatus.microphoneState);
       setCamState(mediaStatus.cameraState);
+
+      if (liveNotif === 'denied') {
+        setPermissionNotice(NEUTRAL_NOTIF_SKIPPED_STATUS);
+        return;
+      }
 
       const notifOk = liveNotif === 'granted' || liveNotif === 'unsupported';
       const micOk = mediaStatus.microphone || mediaStatus.microphoneState === 'unsupported';
@@ -260,44 +273,96 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
     [clearAutoAdvanceTimer, minStep, step]
   );
 
+  // Helper state untuk menandai izin perangkat dilewati/nonaktif sambil menjaga pengingat dalam aplikasi
+  const markSkippedDeviceNotifications = useCallback(
+    (permStatus: 'denied' | 'default' | 'unsupported' = 'denied') => {
+      setNotificationPermission(permStatus);
+      setReminderEnabled(false);
+      setDismissedPermissionPrompt(true);
+      saveNotificationSettings({
+        enabled: false,
+        agendaReminders: true,
+        agendaPreCutoffReminder: true,
+        calendarReminders: false,
+        habitReminders: false,
+      });
+      markDevicePermissionsOnboardingPassed();
+    },
+    []
+  );
+
   // Step 0 Handler: Request Native Browser Notification, Microphone, and Camera Permissions
   const handleAllowNotifications = async () => {
     if (isRequestingPermission) return;
+
+    const currentNotifPerm = getNotificationPermissionStatus();
+    if (currentNotifPerm === 'denied') {
+      setHasAttemptedPermission(true);
+      markSkippedDeviceNotifications('denied');
+      setPermissionNotice(NEUTRAL_NOTIF_SKIPPED_STATUS);
+      clearAutoAdvanceTimer();
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        setDirection(1);
+        setStep(1);
+      }, 450);
+      return;
+    }
+
     setIsRequestingPermission(true);
     setPermissionNotice(null);
 
-    // Pemicu kedua API izin asli browser secara bersamaan di dalam satu gestur klik pengguna
+    // Jika status masih "default" (atau "granted"), panggil Notification.requestPermission() langsung dalam gestur klik
     const notifPromise: Promise<'granted' | 'denied' | 'default' | 'unsupported'> =
       isWebNotificationSupported()
-        ? Notification.permission === 'granted'
-          ? Promise.resolve('granted')
-          : Notification.requestPermission().catch(
-              () => getNotificationPermissionStatus()
-            )
+        ? Notification.requestPermission().catch(() =>
+            getNotificationPermissionStatus()
+          )
         : Promise.resolve('unsupported');
 
     const mediaPromise = requestMicrophoneAndCameraPermissions();
 
-    const [finalPerm, mediaResult] = await Promise.all([notifPromise, mediaPromise]);
+    const notifHandledPromise = notifPromise.then(async (finalPerm) => {
+      const notifGranted = finalPerm === 'granted';
+      setNotificationPermission(finalPerm);
+      setReminderEnabled(notifGranted);
 
-    const notifGranted = finalPerm === 'granted';
-    setNotificationPermission(finalPerm);
-    setReminderEnabled(notifGranted);
+      if (notifGranted) {
+        saveNotificationSettings({
+          enabled: true,
+          agendaReminders: true,
+          agendaPreCutoffReminder: true,
+          calendarReminders: true,
+          habitReminders: true,
+        });
+        setDismissedPermissionPrompt(false);
+        await subscribeToWebPush({ requestPermission: false }).catch(() => null);
+      } else if (finalPerm === 'denied') {
+        markSkippedDeviceNotifications('denied');
+      } else {
+        saveNotificationSettings({
+          enabled: false,
+          agendaReminders: true,
+          agendaPreCutoffReminder: true,
+          calendarReminders: false,
+          habitReminders: false,
+        });
+        setDismissedPermissionPrompt(true);
+      }
+
+      return finalPerm;
+    });
+
+    const [finalPerm, mediaResult] = await Promise.all([
+      notifHandledPromise,
+      mediaPromise,
+    ]);
+
     setMicGranted(mediaResult.microphone);
     setCamGranted(mediaResult.camera);
     setMicState(mediaResult.microphoneState);
     setCamState(mediaResult.cameraState);
     setBlockedByIframePolicy(mediaResult.blockedByPolicy);
     setHasAttemptedPermission(true);
-
-    saveNotificationSettings({
-      enabled: notifGranted,
-      agendaReminders: notifGranted,
-      agendaPreCutoffReminder: notifGranted,
-      habitReminders: notifGranted,
-      targetReminders: notifGranted,
-    });
-    setDismissedPermissionPrompt(!notifGranted);
 
     const notifSatisfied = finalPerm === 'granted' || finalPerm === 'unsupported';
     const micSatisfied =
@@ -307,10 +372,29 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
 
     setIsRequestingPermission(false);
 
+    // Jika izin notifikasi browser berstatus denied, tandai nonaktif/dilewati dengan status netral dan langsung lanjut
+    if (finalPerm === 'denied') {
+      markSkippedDeviceNotifications('denied');
+      setPermissionNotice(NEUTRAL_NOTIF_SKIPPED_STATUS);
+      clearAutoAdvanceTimer();
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        setDirection(1);
+        setStep(1);
+      }, 450);
+      return;
+    }
+
     if (notifSatisfied && micSatisfied && camSatisfied) {
       markDevicePermissionsOnboardingPassed();
       setDirection(1);
       setStep(1);
+      return;
+    }
+
+    if (finalPerm === 'default') {
+      setPermissionNotice(
+        "Dialog izin notifikasi ditutup. Klik tombol 'Izin Notifikasi' kembali atau pilih 'Nanti Saja' untuk melanjutkan."
+      );
       return;
     }
 
@@ -332,6 +416,7 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
 
   const handleSkipNotifications = async () => {
     if (isRequestingPermission) return;
+    clearAutoAdvanceTimer();
     const currentPerm = getNotificationPermissionStatus();
     setNotificationPermission(currentPerm);
     setReminderEnabled(currentPerm === 'granted');
@@ -347,10 +432,10 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
     const granted = currentPerm === 'granted';
     saveNotificationSettings({
       enabled: granted,
-      agendaReminders: granted,
-      agendaPreCutoffReminder: granted,
-      habitReminders: granted,
-      targetReminders: granted,
+      agendaReminders: true,
+      agendaPreCutoffReminder: true,
+      calendarReminders: granted,
+      habitReminders: false,
     });
     setDismissedPermissionPrompt(!granted);
     markDevicePermissionsOnboardingPassed();
@@ -387,11 +472,22 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
     setIsSubmitting(true);
     const cleanNickname = nickname.trim() || 'Sahabat Ascend';
     const chosenFocus = primaryFocus || 'all';
+    const livePerm = getNotificationPermissionStatus();
+    const effectiveReminderEnabled = livePerm === 'granted' ? reminderEnabled : false;
+    if (livePerm !== 'granted') {
+      saveNotificationSettings({
+        enabled: false,
+        agendaReminders: true,
+        agendaPreCutoffReminder: true,
+        calendarReminders: false,
+        habitReminders: false,
+      });
+    }
     onComplete({
       nickname: cleanNickname,
       primaryFocus: chosenFocus,
-      reminderEnabled,
-      notificationPermission,
+      reminderEnabled: effectiveReminderEnabled,
+      notificationPermission: livePerm,
       microphoneGranted: micGranted,
       cameraGranted: camGranted,
     });
@@ -400,7 +496,6 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
     isSubmitting,
     micGranted,
     nickname,
-    notificationPermission,
     onComplete,
     primaryFocus,
     reminderEnabled,
@@ -691,15 +786,18 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
                     ].map((item) => {
                       const ItemIcon = item.icon;
                       const isGrantedState = item.state === 'granted';
-                      const isDeniedState = item.state === 'denied';
+                      const isDeniedNotifState = item.key === 'notif' && item.state === 'denied';
+                      const isDeniedMediaState = item.key !== 'notif' && item.state === 'denied';
                       const isUnsupportedState = item.state === 'unsupported';
                       const statusLabel = isGrantedState
                         ? 'Diizinkan'
-                        : isDeniedState
-                          ? 'Ditolak'
-                          : isUnsupportedState
-                            ? 'Tidak ada'
-                            : 'Belum';
+                        : isDeniedNotifState
+                          ? 'Dilewati'
+                          : isDeniedMediaState
+                            ? 'Nonaktif'
+                            : isUnsupportedState
+                              ? 'Tidak ada'
+                              : 'Belum';
 
                       return (
                         <div
@@ -710,11 +808,9 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
                             className={`w-3.5 h-3.5 shrink-0 ${
                               isGrantedState
                                 ? 'text-[#26A69A]'
-                                : isDeniedState
-                                  ? 'text-rose-500'
-                                  : isLight
-                                    ? 'text-slate-500'
-                                    : 'text-slate-400'
+                                : isLight
+                                  ? 'text-slate-500'
+                                  : 'text-slate-400'
                             }`}
                           />
                           <span
@@ -733,13 +829,9 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
                                 ? isLight
                                   ? 'text-emerald-700'
                                   : 'text-emerald-300'
-                                : isDeniedState
-                                  ? isLight
-                                    ? 'text-rose-700'
-                                    : 'text-rose-300'
-                                  : isLight
-                                    ? 'text-slate-500'
-                                    : 'text-slate-400'
+                                : isLight
+                                  ? 'text-slate-500'
+                                  : 'text-slate-400'
                             }`}
                           >
                             {statusLabel}
@@ -749,54 +841,71 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
                     })}
                   </div>
 
-                  {(permissionNotice ||
-                    isInIframe ||
-                    notificationPermission === 'denied' ||
-                    micState === 'denied' ||
-                    camState === 'denied') && (
+                  {notificationPermission === 'denied' ? (
                     <div
                       role="status"
-                      className={`pl-3 border-l-2 text-xs leading-relaxed space-y-1.5 ${
+                      className={`pl-3 border-l-2 text-xs leading-relaxed ${
                         isLight
-                          ? 'border-amber-400 text-amber-950'
-                          : 'border-amber-500/70 text-amber-100'
+                          ? 'border-[#CBE2DA] text-slate-600'
+                          : 'border-[#1E4F45] text-slate-300'
                       }`}
                     >
                       <div className="flex items-start gap-2">
-                        <AlertTriangle className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
-                        <div className="space-y-0.5 min-w-0">
-                          <p className="font-semibold">
-                            {permissionNotice ||
-                              (isInIframe || blockedByIframePolicy
-                                ? 'Mode pratinjau membatasi dialog izin Chrome.'
-                                : 'Izin perangkat diblokir di Chrome.')}
-                          </p>
-                          <p className={isLight ? 'text-slate-600' : 'text-slate-300/85'}>
-                            {isInIframe || blockedByIframePolicy
-                              ? 'Buka di tab penuh atau ubah izin lewat ikon bilah alamat.'
-                              : 'Aktifkan lewat ikon kiri bilah alamat Chrome, lalu coba lagi.'}
-                          </p>
-                        </div>
+                        <Bell className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isLight ? 'text-[#0E7469]' : 'text-[#5EEAD4]'}`} />
+                        <p className="font-medium">
+                          {permissionNotice || NEUTRAL_NOTIF_SKIPPED_STATUS}
+                        </p>
                       </div>
-
-                      {(isInIframe || blockedByIframePolicy) && typeof window !== 'undefined' && (
-                        <div className="pl-5.5">
-                          <a
-                            href={window.location.href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`inline-flex items-center gap-1.5 text-xs font-semibold underline underline-offset-2 transition-colors ${
-                              isLight
-                                ? 'text-[#0B5345] hover:text-[#26A69A]'
-                                : 'text-[#26A69A] hover:text-[#4DB6AC]'
-                            }`}
-                          >
-                            <ExternalLink className="w-3 h-3 shrink-0" />
-                            <span>Buka di Tab Penuh</span>
-                          </a>
-                        </div>
-                      )}
                     </div>
+                  ) : (
+                    (permissionNotice ||
+                      isInIframe ||
+                      micState === 'denied' ||
+                      camState === 'denied') && (
+                      <div
+                        role="status"
+                        className={`pl-3 border-l-2 text-xs leading-relaxed space-y-1.5 ${
+                          isLight
+                            ? 'border-amber-400 text-amber-950'
+                            : 'border-amber-500/70 text-amber-100'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="font-semibold">
+                              {permissionNotice ||
+                                (isInIframe || blockedByIframePolicy
+                                  ? 'Mode pratinjau membatasi dialog izin browser.'
+                                  : 'Izin mikrofon atau kamera belum diaktifkan.')}
+                            </p>
+                            <p className={isLight ? 'text-slate-600' : 'text-slate-300/85'}>
+                              {isInIframe || blockedByIframePolicy
+                                ? 'Anda tetap dapat melanjutkan onboarding atau membuka di tab penuh.'
+                                : 'Anda tetap dapat melanjutkan dan mengaturnya nanti di Pengaturan.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {(isInIframe || blockedByIframePolicy) && typeof window !== 'undefined' && (
+                          <div className="pl-5.5">
+                            <a
+                              href={window.location.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold underline underline-offset-2 transition-colors ${
+                                isLight
+                                  ? 'text-[#0B5345] hover:text-[#26A69A]'
+                                  : 'text-[#26A69A] hover:text-[#4DB6AC]'
+                              }`}
+                            >
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                              <span>Buka di Tab Penuh</span>
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    )
                   )}
                 </div>
 
@@ -819,14 +928,7 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
                     ) : (
                       <>
                         <ShieldCheck className="w-4 h-4" />
-                        <span>
-                          {hasAttemptedPermission ||
-                          notificationPermission === 'denied' ||
-                          micState === 'denied' ||
-                          camState === 'denied'
-                            ? 'Coba Izinkan Lagi'
-                            : 'Izinkan Akses'}
-                        </span>
+                        <span>Izin Notifikasi</span>
                       </>
                     )}
                   </button>
@@ -866,6 +968,20 @@ export const TypeformOnboarding: React.FC<TypeformOnboardingProps> = ({
                 className="space-y-6"
               >
                 <div className="space-y-2.5">
+                  {notificationPermission === 'denied' && (
+                    <p
+                      role="status"
+                      className={`text-xs font-medium flex items-center gap-1.5 ${
+                        isLight ? 'text-slate-600' : 'text-slate-300'
+                      }`}
+                    >
+                      <Bell className="w-3.5 h-3.5 shrink-0 text-[#26A69A]" />
+                      <span>
+                        Notifikasi perangkat dilewati · Pengingat dalam aplikasi tetap aktif.
+                      </span>
+                    </p>
+                  )}
+
                   <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-[#26A69A] tabular-nums">
                     <span>02</span>
                     <span aria-hidden="true">·</span>

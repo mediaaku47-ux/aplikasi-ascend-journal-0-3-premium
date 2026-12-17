@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavTab } from '../types';
 import { DashboardSkeleton } from './DashboardSkeleton';
+import { HeaderCurveOverlay } from './HeaderCurveOverlay';
 
 interface PageTransitionSkeletonProps {
   tab: NavTab;
@@ -16,7 +17,7 @@ const ShimmerBlock: React.FC<{
     tone === 'emerald'
       ? 'bg-emerald-200/20 animate-shimmer'
       : tone === 'banner'
-      ? 'bg-white/20 animate-shimmer'
+      ? 'bg-white/18 animate-shimmer'
       : isLight
       ? 'bg-slate-200/85 animate-shimmer-light'
       : 'bg-white/[0.08] animate-shimmer';
@@ -40,6 +41,43 @@ const SkeletonCard: React.FC<{
   </div>
 );
 
+const SkeletonPageHeader: React.FC<{
+  isLight: boolean;
+  idPrefix: string;
+  hasSubtitle?: boolean;
+  rightSlot?: React.ReactNode;
+}> = ({ isLight, idPrefix, hasSubtitle = true, rightSlot }) => (
+  <div
+    className={`relative overflow-hidden rounded-2xl rounded-b-[26px] px-4 py-3.5 sm:px-6 sm:py-4.5 border ${
+      isLight
+        ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.42)]'
+        : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.68)]'
+    }`}
+  >
+    <HeaderCurveOverlay isLight={isLight} idPrefix={idPrefix} subtle />
+    <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
+      <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+        <ShimmerBlock
+          tone="banner"
+          isLight={isLight}
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl shrink-0"
+        />
+        <div className="space-y-1.5 min-w-0 flex-1">
+          <ShimmerBlock tone="banner" isLight={isLight} className="h-6 w-48 sm:w-64 rounded-lg" />
+          {hasSubtitle && (
+            <ShimmerBlock
+              tone="banner"
+              isLight={isLight}
+              className="h-3.5 w-44 sm:w-56 opacity-75 rounded-md"
+            />
+          )}
+        </div>
+      </div>
+      {rightSlot && <div className="shrink-0">{rightSlot}</div>}
+    </div>
+  </div>
+);
+
 export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   tab,
   theme = 'dark',
@@ -59,17 +97,18 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   if (tab === 'agenda') {
     return (
       <div className="space-y-6 pb-32 md:pb-14" aria-busy="true" aria-label="Memuat Agenda">
-        {/* Header: Judul + Subtitle di kiri, 1 tombol aksi di kanan */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div className="space-y-2 w-full sm:w-auto">
-            <div className="flex items-center gap-2">
-              <ShimmerBlock isLight={isLight} className="w-6 h-6 rounded-lg shrink-0" />
-              <ShimmerBlock isLight={isLight} className="h-7 w-56 sm:w-64" />
-            </div>
-            <ShimmerBlock isLight={isLight} className="h-4 w-64 sm:w-80 opacity-80" />
-          </div>
-          <ShimmerBlock isLight={isLight} className="h-10 w-44 rounded-2xl shrink-0" />
-        </div>
+        <SkeletonPageHeader
+          isLight={isLight}
+          idPrefix="skel-agenda"
+          hasSubtitle
+          rightSlot={
+            <ShimmerBlock
+              tone="banner"
+              isLight={isLight}
+              className="h-10 w-full sm:w-44 rounded-xl"
+            />
+          }
+        />
 
         {/* Filter & Search Bar */}
         <div
@@ -94,7 +133,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
               : 'bg-[#111827] border-[#263449] shadow-md'
           }`}
         >
-          {/* Card Header: Judul + Badge + Bulan | Toggle Ceklis Harian vs Matriks 31 Hari */}
           <div
             className={`flex justify-between items-start md:items-center border-b pb-4 flex-col sm:flex-row gap-3 ${
               isLight ? 'border-slate-200' : 'border-white/10'
@@ -110,13 +148,11 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             <ShimmerBlock isLight={isLight} className="h-9 w-56 rounded-xl shrink-0" />
           </div>
 
-          {/* Day Navigator Bar */}
           <div
             className={`p-3 rounded-2xl border space-y-3 ${
               isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.03] border-white/10'
             }`}
           >
-            {/* Prev | Tanggal | Next */}
             <div className="flex items-center justify-between gap-2">
               <ShimmerBlock isLight={isLight} className="w-8 h-8 rounded-xl shrink-0" />
               <div className="flex flex-col items-center space-y-1.5">
@@ -126,7 +162,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
               <ShimmerBlock isLight={isLight} className="w-8 h-8 rounded-xl shrink-0" />
             </div>
 
-            {/* Day Scroller Strip */}
             <div className="flex items-center gap-1.5 overflow-hidden">
               {Array.from({ length: 12 }).map((_, d) => (
                 <ShimmerBlock
@@ -137,7 +172,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
               ))}
             </div>
 
-            {/* Daily Progress Bar & Batch Actions */}
             <div className="space-y-2 pt-1">
               <ShimmerBlock isLight={isLight} className="h-2 w-full rounded-full" />
               <div className="flex items-center justify-between">
@@ -147,7 +181,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             </div>
           </div>
 
-          {/* Quick Add Input Bar */}
           <div
             className={`flex items-center gap-2 p-2 sm:p-2.5 rounded-2xl border ${
               isLight ? 'bg-slate-50 border-slate-300' : 'bg-white/[0.04] border-sky-500/30'
@@ -159,7 +192,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             <ShimmerBlock isLight={isLight} className="h-8 w-16 rounded-xl shrink-0" />
           </div>
 
-          {/* Checklist Task Rows */}
           <div className="space-y-2.5">
             {[0, 1, 2, 3].map((row) => (
               <div
@@ -189,7 +221,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             ))}
           </div>
 
-          {/* Save Bar (#agenda-save-bar) */}
           <div className="pt-2 flex justify-end">
             <ShimmerBlock isLight={isLight} className="h-10 w-full sm:w-52 rounded-2xl" />
           </div>
@@ -204,25 +235,7 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   if (tab === 'calendar') {
     return (
       <div className="space-y-5 pb-28 md:pb-12 max-w-6xl mx-auto" aria-busy="true" aria-label="Memuat Kalender Acara">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5">
-              <ShimmerBlock isLight={isLight} className="w-9 h-9 rounded-xl shrink-0" />
-              <ShimmerBlock isLight={isLight} className="h-7 w-56 sm:w-64" />
-            </div>
-            <ShimmerBlock isLight={isLight} className="h-4 w-72 opacity-80" />
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <ShimmerBlock isLight={isLight} className="h-11 w-28 rounded-xl" />
-            <ShimmerBlock isLight={isLight} className="h-11 w-36 rounded-xl" />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {[0, 1, 2, 3, 4, 5].map((chip) => (
-            <ShimmerBlock key={chip} isLight={isLight} className="h-9 w-24 rounded-xl" />
-          ))}
-        </div>
+        <SkeletonPageHeader isLight={isLight} idPrefix="skel-calendar" hasSubtitle />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-6 space-y-3">
@@ -276,14 +289,18 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   if (tab === 'habits') {
     return (
       <div className="space-y-6" aria-busy="true" aria-label="Memuat Kebiasaan">
-        {/* Header: Hanya Judul berikon + Tombol Tambah Kebiasaan (Tanpa subtitle) */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div className="flex items-center gap-2">
-            <ShimmerBlock isLight={isLight} className="w-6 h-6 rounded-lg shrink-0" />
-            <ShimmerBlock isLight={isLight} className="h-7 w-64 sm:w-72" />
-          </div>
-          <ShimmerBlock isLight={isLight} className="h-10 w-44 rounded-2xl shrink-0" />
-        </div>
+        <SkeletonPageHeader
+          isLight={isLight}
+          idPrefix="skel-habits"
+          hasSubtitle={false}
+          rightSlot={
+            <ShimmerBlock
+              tone="banner"
+              isLight={isLight}
+              className="h-10 w-full sm:w-44 rounded-xl"
+            />
+          }
+        />
 
         {/* Kartu Kebiasaan Vertikal Full-Width (#pelacak-kebiasaan-card) */}
         <div className="space-y-5">
@@ -296,7 +313,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
                   : 'bg-[#151B26] border-slate-800 shadow-xl'
               }`}
             >
-              {/* 1. Nama Kebiasaan + Countdown Timer + Notif Badge + Hapus */}
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-2 flex-1">
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -311,7 +327,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
                 <ShimmerBlock isLight={isLight} className="w-8 h-8 rounded-xl shrink-0" />
               </div>
 
-              {/* 2. Target Harian & Bilah Progres Tebal */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <ShimmerBlock isLight={isLight} className="h-4 w-36" />
@@ -320,7 +335,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
                 <ShimmerBlock isLight={isLight} className="h-4 sm:h-5 w-full rounded-full" />
               </div>
 
-              {/* 3. Ceklis Mingguan: 7 Lingkaran Hari */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <ShimmerBlock isLight={isLight} className="h-3.5 w-28" />
@@ -352,17 +366,18 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   if (tab === 'finance') {
     return (
       <div className="space-y-6" aria-busy="true" aria-label="Memuat Keuangan">
-        {/* Header: Judul + Subtitle di kiri, 1 Tombol Foto Struk (AI) di kanan */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div className="space-y-2 w-full sm:w-auto">
-            <ShimmerBlock isLight={isLight} className="h-7 w-52 sm:w-60" />
-            <ShimmerBlock isLight={isLight} className="h-4 w-64 sm:w-72 opacity-80" />
-          </div>
-          <ShimmerBlock
-            isLight={isLight}
-            className="h-10 w-full sm:w-40 rounded-xl shrink-0"
-          />
-        </div>
+        <SkeletonPageHeader
+          isLight={isLight}
+          idPrefix="skel-finance"
+          hasSubtitle
+          rightSlot={
+            <ShimmerBlock
+              tone="banner"
+              isLight={isLight}
+              className="h-10 w-full sm:w-40 rounded-xl"
+            />
+          }
+        />
 
         {/* Sub-Navigation Switcher: 3 Tab Sejajar Full-Width */}
         <div
@@ -377,7 +392,7 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
           ))}
         </div>
 
-        {/* Card Hero Dana Tabungan (Sesuai default activeSubTab === 'savings') */}
+        {/* Card Hero Dana Tabungan */}
         <div
           className={`border rounded-[20px] p-5 sm:p-6 ${
             isLight
@@ -385,7 +400,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
               : 'bg-gradient-to-br from-[#0F172A] via-[#111A2E] to-[#0D1524] border-slate-800 shadow-xl'
           }`}
         >
-          {/* Header Card Tabungan */}
           <div
             className={`flex justify-between items-center mb-4 pb-3 border-b ${
               isLight ? 'border-slate-200/70' : 'border-slate-800'
@@ -398,7 +412,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             <ShimmerBlock isLight={isLight} className="w-7 h-7 rounded-lg shrink-0" />
           </div>
 
-          {/* Total Balance Display + Ilustrasi di kanan (sm:flex) */}
           <div className="mb-5 flex items-center justify-between gap-4">
             <div className="space-y-2">
               <ShimmerBlock isLight={isLight} className="h-3.5 w-36 opacity-80" />
@@ -410,7 +423,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             />
           </div>
 
-          {/* Sub-stats: Grid 2 Kolom (Total Dana Masuk & Total Penarikan) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
             {[0, 1].map((col) => (
               <div
@@ -430,7 +442,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             ))}
           </div>
 
-          {/* Quick Action Bar: Pindah ke Kas Belanja */}
           <div
             className={`pt-3 border-t flex items-center justify-end ${
               isLight ? 'border-slate-200/70' : 'border-slate-800'
@@ -444,67 +455,45 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   }
 
   /* ========================================================================= */
-  /* 5. TARGET & GOL PRODUKTIVITAS (TargetsView)                               */
+  /* 5. TARGET & CITA-CITA JANGKA PANJANG (TargetsView)                        */
   /* ========================================================================= */
   if (tab === 'targets') {
     return (
       <div className="space-y-6" aria-busy="true" aria-label="Memuat Target">
-        {/* Header: Judul + Subtitle (Tanpa tombol kanan) */}
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <ShimmerBlock isLight={isLight} className="w-6 h-6 rounded-lg shrink-0" />
-            <ShimmerBlock isLight={isLight} className="h-7 w-60 sm:w-72" />
-          </div>
-          <ShimmerBlock isLight={isLight} className="h-4 w-56 opacity-80" />
-        </div>
+        <SkeletonPageHeader
+          isLight={isLight}
+          idPrefix="skel-targets"
+          hasSubtitle
+          rightSlot={
+            <ShimmerBlock
+              tone="banner"
+              isLight={isLight}
+              className="h-11 w-36 rounded-xl"
+            />
+          }
+        />
 
-        {/* Summary Highlights: Grid 3 Kolom (Harian, Bulanan, Mingguan) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[0, 1, 2].map((card) => (
-            <div
-              key={card}
-              className={`p-4 rounded-2xl border space-y-2.5 ${
-                isLight
-                  ? 'bg-white border-slate-200 shadow-[0_4px_16px_rgba(0,0,0,0.04)]'
-                  : 'bg-[#111827] border-[#263449] shadow-sm'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <ShimmerBlock isLight={isLight} className="w-8 h-8 rounded-xl" />
-                <ShimmerBlock isLight={isLight} className="h-5 w-12 rounded-lg" />
-              </div>
-              <ShimmerBlock isLight={isLight} className="h-4 w-32" />
-              <ShimmerBlock isLight={isLight} className="h-3 w-48 opacity-75" />
-              <ShimmerBlock isLight={isLight} className="h-1.5 w-full rounded-full mt-1" />
-            </div>
-          ))}
-        </div>
-
-        {/* Target Items List (Daftar Vertikal, BUKAN grid 2 kolom) */}
-        <div className="space-y-3.5">
+        {/* Target Items List */}
+        <div className="space-y-2.5">
           {[0, 1, 2].map((row) => (
             <div
               key={row}
-              className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${
+              className={`p-3.5 sm:p-4 rounded-2xl border ${
                 isLight
                   ? 'bg-white border-slate-200/90 shadow-xs'
-                  : 'bg-[#111827] border-[#263449] shadow-md'
+                  : 'bg-[#111827] border-slate-800'
               }`}
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 flex-1">
-                  <ShimmerBlock isLight={isLight} className="w-8 h-8 rounded-xl shrink-0" />
+                  <ShimmerBlock isLight={isLight} className="w-10 h-10 rounded-xl shrink-0" />
                   <div className="space-y-1.5 flex-1">
-                    <ShimmerBlock isLight={isLight} className="h-4 w-48 sm:w-64" />
-                    <ShimmerBlock isLight={isLight} className="h-3 w-32 opacity-75" />
+                    <ShimmerBlock isLight={isLight} className="h-4 w-48 sm:w-72" />
+                    <ShimmerBlock isLight={isLight} className="h-3.5 w-44 opacity-75" />
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <ShimmerBlock isLight={isLight} className="h-8 w-20 rounded-xl" />
-                  <ShimmerBlock isLight={isLight} className="w-8 h-8 rounded-xl" />
-                </div>
+                <ShimmerBlock isLight={isLight} className="w-10 h-10 rounded-xl shrink-0" />
               </div>
-              <ShimmerBlock isLight={isLight} className="h-2 w-full rounded-full" />
             </div>
           ))}
         </div>
@@ -513,120 +502,76 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   }
 
   /* ========================================================================= */
-  /* 6. CATATAN & REFLEKSI (NotesView)                                         */
+  /* 6. CATATAN & MEMO (NotesView - Kartu Ringkas Horizontal + FAB)            */
   /* ========================================================================= */
   if (tab === 'notes') {
+    const noteCardTints = isLight
+      ? [
+          'bg-[#EEF5FF] border-[#CFE0FA]',
+          'bg-[#FFF0EC] border-[#F8D3C9]',
+          'bg-[#ECF8F2] border-[#C9E9D7]',
+          'bg-[#FEF9E7] border-[#F3E3B4]',
+        ]
+      : [
+          'bg-[#131F36] border-[#263A5F]',
+          'bg-[#251822] border-[#4A2D3D]',
+          'bg-[#112422] border-[#244A44]',
+          'bg-[#231F14] border-[#4A4024]',
+        ];
+
     return (
-      <div className="space-y-6" aria-busy="true" aria-label="Memuat Catatan">
-        {/* Header Utama Fitur Catatan: Ikon w-11 h-11 + Judul + Badge | Tombol Suara */}
-        <div
-          className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-2 border-b ${
-            isLight ? 'border-slate-200' : 'border-white/10'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <ShimmerBlock isLight={isLight} className="w-11 h-11 rounded-2xl shrink-0" />
-            <div className="flex items-center gap-2.5">
-              <ShimmerBlock isLight={isLight} className="h-7 w-24" />
-              <ShimmerBlock isLight={isLight} className="h-5 w-20 rounded-full" />
-            </div>
-          </div>
-          <ShimmerBlock isLight={isLight} className="h-10 w-48 rounded-xl shrink-0" />
+      <div className="space-y-6 pb-28 md:pb-16 relative" aria-busy="true" aria-label="Memuat Catatan">
+        {/* Header Utama Fitur Catatan */}
+        <SkeletonPageHeader
+          isLight={isLight}
+          idPrefix="skel-notes"
+          hasSubtitle={false}
+          rightSlot={
+            <ShimmerBlock
+              tone="banner"
+              isLight={isLight}
+              className="h-10 w-44 rounded-xl"
+            />
+          }
+        />
+
+        {/* Baris Pencarian & Urutan (Kanan) */}
+        <div className="flex items-center justify-end gap-2">
+          <ShimmerBlock isLight={isLight} className="h-9 flex-1 md:flex-none md:w-72 rounded-xl" />
+          <ShimmerBlock isLight={isLight} className="h-9 w-24 rounded-xl shrink-0" />
         </div>
 
-        {/* 1. Form Input Catatan Baru (#form-tambah-catatan) */}
-        <div
-          className={`rounded-[28px] p-5 md:p-6 border space-y-4 ${
-            isLight
-              ? 'bg-white border-slate-200/90 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)]'
-              : 'bg-[#0D1525] border-slate-700/80 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)]'
-          }`}
-        >
-          <div
-            className={`pb-3 border-b flex items-center gap-2 ${
-              isLight ? 'border-slate-200' : 'border-slate-800'
-            }`}
-          >
-            <ShimmerBlock isLight={isLight} className="w-2.5 h-2.5 rounded-full" />
-            <ShimmerBlock isLight={isLight} className="h-4 w-28" />
-          </div>
-
-          {/* Grid 12 Kolom: Judul (8) + Kategori (4) */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div className="md:col-span-8 space-y-1.5">
-              <ShimmerBlock isLight={isLight} className="h-3.5 w-24" />
-              <ShimmerBlock isLight={isLight} className="h-10 w-full rounded-xl" />
-            </div>
-            <div className="md:col-span-4 space-y-1.5">
-              <ShimmerBlock isLight={isLight} className="h-3.5 w-20" />
-              <ShimmerBlock isLight={isLight} className="h-10 w-full rounded-xl" />
-            </div>
-          </div>
-
-          {/* Isi Catatan Textarea */}
-          <div className="space-y-1.5">
-            <ShimmerBlock isLight={isLight} className="h-3.5 w-20" />
-            <ShimmerBlock isLight={isLight} className="h-[110px] w-full rounded-2xl" />
-          </div>
-
-          {/* Footer Form: Tanggal di kiri, Tombol Simpan di kanan */}
-          <div className="flex justify-between items-center pt-1">
-            <ShimmerBlock isLight={isLight} className="h-4 w-28" />
-            <ShimmerBlock isLight={isLight} className="h-10 w-36 rounded-xl" />
-          </div>
-        </div>
-
-        {/* 2. Daftar Riwayat Catatan */}
-        <div className="space-y-4">
-          {/* Header Riwayat + Search Bar */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 pb-1">
-            <ShimmerBlock isLight={isLight} className="h-6 w-40" />
-            <ShimmerBlock isLight={isLight} className="h-9 w-full md:w-64 rounded-xl" />
-          </div>
-
-          {/* Filter Tag Chips */}
-          <div className="flex items-center gap-1.5 overflow-hidden">
-            {[0, 1, 2, 3, 4, 5].map((chip) => (
-              <ShimmerBlock
-                key={chip}
-                isLight={isLight}
-                className="h-7 w-20 rounded-xl shrink-0"
-              />
-            ))}
-          </div>
-
-          {/* Grid 2 Kolom Kartu Catatan (md:grid-cols-2, BUKAN 3 kolom) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[0, 1].map((n) => (
-              <div
-                key={n}
-                className={`rounded-[22px] p-5 border space-y-3 ${
-                  isLight
-                    ? 'bg-white border-slate-200/90 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)]'
-                    : 'bg-[#0F172A] border-slate-800 shadow-xl'
-                }`}
-              >
-                <div
-                  className={`flex items-center justify-between pb-3 border-b ${
-                    isLight ? 'border-slate-100' : 'border-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <ShimmerBlock isLight={isLight} className="h-5 w-20 rounded-lg" />
-                    <ShimmerBlock isLight={isLight} className="h-4 w-16 rounded-md" />
-                  </div>
-                  <ShimmerBlock isLight={isLight} className="h-3.5 w-24 opacity-75" />
-                </div>
-                <ShimmerBlock isLight={isLight} className="h-5 w-3/4" />
-                <ShimmerBlock isLight={isLight} className="h-3.5 w-full opacity-80" />
-                <ShimmerBlock isLight={isLight} className="h-3.5 w-5/6 opacity-75" />
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <ShimmerBlock isLight={isLight} className="h-7 w-7 rounded-lg" />
-                  <ShimmerBlock isLight={isLight} className="h-7 w-7 rounded-lg" />
+        {/* Daftar Kartu Ringkas Horizontal (Judul + Tanggal · Kategori + Titik Tiga) */}
+        <div className="space-y-2.5">
+          {noteCardTints.map((tintClass, idx) => (
+            <div
+              key={idx}
+              className={`rounded-xl px-4 py-3.5 border flex items-center justify-between gap-3 ${tintClass}`}
+            >
+              <div className="min-w-0 flex-1 space-y-2">
+                <ShimmerBlock
+                  isLight={isLight}
+                  className={`h-4 rounded-md ${idx % 2 === 0 ? 'w-52 sm:w-64' : 'w-40 sm:w-56'}`}
+                />
+                <div className="flex items-center gap-2">
+                  <ShimmerBlock isLight={isLight} className="h-3 w-24 rounded-md opacity-75" />
+                  <ShimmerBlock isLight={isLight} className="h-3 w-16 rounded-md opacity-75" />
                 </div>
               </div>
-            ))}
-          </div>
+              <ShimmerBlock isLight={isLight} className="w-7 h-7 rounded-lg shrink-0" />
+            </div>
+          ))}
+        </div>
+
+        {/* Tombol Floating Tambah Catatan (+) */}
+        <div className="fixed bottom-24 right-5 md:bottom-8 md:right-8 z-10 pointer-events-none">
+          <div
+            className={`w-14 h-14 rounded-full shadow-lg border ${
+              isLight
+                ? 'bg-[#032D22] border-emerald-400/30'
+                : 'bg-[#12263C] border-teal-400/30'
+            }`}
+          />
         </div>
       </div>
     );
@@ -638,34 +583,67 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   if (tab === 'notifications') {
     return (
       <div className="w-full pb-32 sm:pb-24" aria-busy="true" aria-label="Memuat Notifikasi">
-        {/* NotificationsView tidak memiliki Header atas; langsung daftar max-w-4xl mx-auto */}
-        <div className="max-w-4xl mx-auto space-y-3.5 pt-1 sm:pt-2">
-          {[0, 1, 2, 3].map((item) => (
-            <div
-              key={item}
-              className={`p-4 sm:p-5 rounded-2xl border shadow-xs ${
-                isLight
-                  ? 'bg-white border-slate-200/90'
-                  : 'bg-[#111827] border-white/10'
-              }`}
-            >
-              <div className="flex items-start gap-3.5 sm:gap-4">
-                <ShimmerBlock
-                  isLight={isLight}
-                  className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl shrink-0"
-                />
-                <div className="flex-1 min-w-0 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <ShimmerBlock isLight={isLight} className="h-5 w-24 rounded-full" />
-                    <ShimmerBlock isLight={isLight} className="h-3.5 w-28 opacity-75" />
+        <div className="max-w-4xl mx-auto space-y-5 pt-1 sm:pt-2">
+          <SkeletonPageHeader isLight={isLight} idPrefix="skel-notif" hasSubtitle />
+
+          {/* Pengingat Aktif Hari Ini */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <ShimmerBlock isLight={isLight} className="h-3.5 w-44" />
+              <ShimmerBlock isLight={isLight} className="h-3.5 w-24 opacity-75" />
+            </div>
+            {[0, 1].map((item) => (
+              <div
+                key={item}
+                className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
+                  isLight ? 'bg-white border-slate-200/90' : 'bg-[#111827] border-white/10'
+                }`}
+              >
+                <div className="flex items-center gap-3 flex-1">
+                  <ShimmerBlock isLight={isLight} className="w-10 h-10 rounded-xl shrink-0" />
+                  <div className="space-y-1.5 flex-1">
+                    <ShimmerBlock isLight={isLight} className="h-4 w-52" />
+                    <ShimmerBlock isLight={isLight} className="h-3 w-64 opacity-75" />
                   </div>
-                  <ShimmerBlock isLight={isLight} className="h-5 w-56 sm:w-72" />
-                  <ShimmerBlock isLight={isLight} className="h-3.5 w-full opacity-80" />
-                  <ShimmerBlock isLight={isLight} className="h-3.5 w-4/5 opacity-75" />
+                </div>
+                <ShimmerBlock isLight={isLight} className="w-5 h-5 rounded-md shrink-0" />
+              </div>
+            ))}
+          </div>
+
+          {/* Pengumuman & Pembaruan */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <ShimmerBlock isLight={isLight} className="h-3.5 w-52" />
+              <ShimmerBlock isLight={isLight} className="h-8 w-24 rounded-xl" />
+            </div>
+            {[0, 1].map((item) => (
+              <div
+                key={item}
+                className={`p-4 sm:p-5 rounded-2xl border shadow-xs ${
+                  isLight
+                    ? 'bg-white border-slate-200/90'
+                    : 'bg-[#111827] border-white/10'
+                }`}
+              >
+                <div className="flex items-start gap-3.5 sm:gap-4">
+                  <ShimmerBlock
+                    isLight={isLight}
+                    className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <ShimmerBlock isLight={isLight} className="h-5 w-24 rounded-full" />
+                      <ShimmerBlock isLight={isLight} className="h-3.5 w-28 opacity-75" />
+                    </div>
+                    <ShimmerBlock isLight={isLight} className="h-5 w-56 sm:w-72" />
+                    <ShimmerBlock isLight={isLight} className="h-3.5 w-full opacity-80" />
+                    <ShimmerBlock isLight={isLight} className="h-3.5 w-4/5 opacity-75" />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -683,15 +661,15 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
         aria-busy="true"
         aria-label="Memuat Profil"
       >
-        {/* 1. Full-Width Banner Header (Persis ProfileView) */}
+        {/* 1. Curved Banner Header (Persis ProfileView) */}
         <div
-          className={`w-full ${
+          className={`relative overflow-hidden mx-0 mt-3 sm:mt-4 rounded-none border-y ${
             isLight
-              ? 'bg-gradient-to-br from-emerald-600 via-teal-700 to-emerald-900'
-              : 'bg-gradient-to-br from-[#0c1427] via-[#111C38] to-[#0A1020] border-b border-white/5'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
           }`}
         >
-          <div className="max-w-2xl mx-auto px-4 sm:px-6 py-4 sm:py-5 flex flex-col items-center text-center">
+          <div className="relative z-10 max-w-2xl mx-auto px-4 sm:px-6 py-4 sm:py-5 flex flex-col items-center text-center">
             <ShimmerBlock tone="banner" isLight={isLight} className="w-16 h-16 rounded-full mb-2.5" />
             <div className="flex items-center gap-2 mb-1.5">
               <ShimmerBlock tone="banner" isLight={isLight} className="h-5 w-36" />
@@ -701,7 +679,7 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
           </div>
         </div>
 
-        {/* 2. Daftar Accordion Menu Profil (max-w-2xl mx-auto, TANPA 3-card stats) */}
+        {/* 2. Daftar Accordion Menu Profil */}
         <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3 pb-6 space-y-3">
           {[0, 1, 2, 3, 4].map((row) => (
             <div
@@ -723,7 +701,6 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
             </div>
           ))}
 
-          {/* Footer email ringkas */}
           <div className="pt-3 flex justify-center">
             <ShimmerBlock isLight={isLight} className="h-3.5 w-56 opacity-70" />
           </div>
@@ -744,20 +721,20 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
         aria-busy="true"
         aria-label="Memuat Pengaturan"
       >
-        {/* 1. Full-Width Compact Banner Title Bar */}
+        {/* 1. Curved Compact Banner Title Bar */}
         <div
-          className={`w-full py-3.5 sm:py-4 px-4 sm:px-6 ${
+          className={`relative overflow-hidden mx-0 mt-3 sm:mt-4 py-3.5 sm:py-4 px-4 sm:px-6 rounded-none border-y ${
             isLight
-              ? 'bg-gradient-to-r from-emerald-950 via-teal-900 to-emerald-900 shadow-xs'
-              : 'bg-gradient-to-r from-sky-500 via-indigo-600 to-cyan-500'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
           }`}
         >
-          <div className="max-w-2xl mx-auto flex justify-center">
+          <div className="relative z-10 max-w-2xl mx-auto flex justify-center">
             <ShimmerBlock tone="banner" isLight={isLight} className="h-5 sm:h-6 w-48" />
           </div>
         </div>
 
-        {/* 2. Daftar Accordion Pengaturan (max-w-2xl mx-auto space-y-2.5 sm:space-y-3) */}
+        {/* 2. Daftar Accordion Pengaturan */}
         <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3.5 pb-6 space-y-2.5 sm:space-y-3">
           {[0, 1, 2, 3, 4, 5].map((row) => (
             <div
@@ -790,33 +767,34 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
       <div className="space-y-6 pb-32 md:pb-14" aria-busy="true" aria-label="Memuat Perkembangan">
         {/* Hero Banner Perkembangan + Kartu Skor di Sisi Kanan */}
         <div
-          className={`p-6 sm:p-7 rounded-[28px] border ${
+          className={`relative overflow-hidden p-5 sm:p-7 rounded-2xl rounded-b-[28px] border ${
             isLight
-              ? 'bg-white border-[1.5px] border-teal-400 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)]'
-              : 'bg-[#111827] border-[#263449] shadow-md'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
           }`}
         >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="space-y-3 max-w-xl">
-              <ShimmerBlock isLight={isLight} className="h-7 w-40 rounded-full" />
-              <ShimmerBlock isLight={isLight} className="h-9 w-72 sm:w-80 rounded-xl" />
+          <HeaderCurveOverlay isLight={isLight} idPrefix="skel-progress" subtle />
+          <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6">
+            <div className="space-y-2.5 max-w-xl">
+              <ShimmerBlock tone="banner" isLight={isLight} className="h-4 w-36 rounded-md" />
+              <ShimmerBlock tone="banner" isLight={isLight} className="h-8 sm:h-9 w-64 sm:w-80 rounded-xl" />
             </div>
 
             {/* Kartu Skor di kanan */}
             <div
-              className={`p-4 sm:p-5 rounded-2xl border min-w-[220px] sm:min-w-[260px] space-y-2.5 shrink-0 ${
+              className={`p-4 sm:p-5 rounded-2xl border min-w-[220px] sm:min-w-[260px] space-y-2.5 shrink-0 backdrop-blur-md ${
                 isLight
-                  ? 'bg-gradient-to-br from-teal-50 to-white border-teal-300 shadow-sm'
-                  : 'bg-[#111827] border-[#263449] shadow-md'
+                  ? 'bg-white/10 border-emerald-300/30'
+                  : 'bg-white/[0.06] border-teal-400/25'
               }`}
             >
-              <ShimmerBlock isLight={isLight} className="h-3.5 w-24" />
+              <ShimmerBlock tone="banner" isLight={isLight} className="h-3.5 w-24" />
               <div className="flex items-baseline gap-2">
-                <ShimmerBlock isLight={isLight} className="h-9 w-20" />
-                <ShimmerBlock isLight={isLight} className="h-3.5 w-28 opacity-80" />
+                <ShimmerBlock tone="banner" isLight={isLight} className="h-9 w-20" />
+                <ShimmerBlock tone="banner" isLight={isLight} className="h-3.5 w-28 opacity-80" />
               </div>
-              <ShimmerBlock isLight={isLight} className="h-1.5 w-full rounded-full" />
-              <ShimmerBlock isLight={isLight} className="h-3 w-36 opacity-70" />
+              <ShimmerBlock tone="banner" isLight={isLight} className="h-1.5 w-full rounded-full" />
+              <ShimmerBlock tone="banner" isLight={isLight} className="h-3 w-36 opacity-70" />
             </div>
           </div>
         </div>
@@ -868,14 +846,7 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   if (tab === 'archive') {
     return (
       <div className="space-y-6 pb-28 md:pb-12" aria-busy="true" aria-label="Memuat Arsip">
-        {/* Header Arsip dengan border-b */}
-        <div className={`pb-4 border-b space-y-1.5 ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-          <div className="flex items-center gap-2">
-            <ShimmerBlock isLight={isLight} className="w-6 h-6 rounded-lg shrink-0" />
-            <ShimmerBlock isLight={isLight} className="h-7 w-56 sm:w-64" />
-          </div>
-          <ShimmerBlock isLight={isLight} className="h-4 w-64 sm:w-72 opacity-80" />
-        </div>
+        <SkeletonPageHeader isLight={isLight} idPrefix="skel-archive" hasSubtitle />
 
         {/* Banner Utama Arsip PDF */}
         <div
@@ -935,19 +906,24 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
   return (
     <div className="space-y-6 pb-32 md:pb-14" aria-busy="true" aria-label="Memuat Portal Admin">
       {/* Header Banner */}
-      <SkeletonCard isLight={isLight} className="p-6 space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div
+        className={`relative overflow-hidden rounded-2xl rounded-b-[26px] p-5 sm:p-6 border ${
+          isLight
+            ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.42)]'
+            : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.68)]'
+        }`}
+      >
+        <HeaderCurveOverlay isLight={isLight} idPrefix="skel-admin" subtle />
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-2">
-            <ShimmerBlock isLight={isLight} className="h-5 w-40 rounded-full" />
-            <ShimmerBlock isLight={isLight} className="h-8 w-64 sm:w-80" />
-            <ShimmerBlock isLight={isLight} className="h-4 w-72 sm:w-96 opacity-80" />
+            <ShimmerBlock tone="banner" isLight={isLight} className="h-4 w-36 rounded-md" />
+            <ShimmerBlock tone="banner" isLight={isLight} className="h-7 w-56 sm:w-72" />
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <ShimmerBlock isLight={isLight} className="h-10 w-28 rounded-2xl" />
-            <ShimmerBlock isLight={isLight} className="h-10 w-28 rounded-2xl" />
+            <ShimmerBlock tone="banner" isLight={isLight} className="h-9 w-28 rounded-xl" />
           </div>
         </div>
-      </SkeletonCard>
+      </div>
 
       {/* Grid 4 Kolom Metrik Ringkasan */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

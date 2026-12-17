@@ -14,6 +14,7 @@ import { FinancialEvaluationSummary } from '../FinancialEvaluationSummary';
 import { 
   TrendingUp
 } from 'lucide-react';
+import { HeaderCurveOverlay } from '../HeaderCurveOverlay';
 
 interface ProgressViewProps {
   tasks: Task[];
@@ -29,10 +30,6 @@ interface ProgressViewProps {
   transactions?: Transaction[];
   onUpdateHabits: (habits: Habit[]) => void;
   onUpdateStreak: (streak: number) => void;
-  onToggleTarget: (id: string) => void;
-  onUpdateTargetCount: (id: string, newCount: number) => void;
-  onAddTarget: (newTarget: Omit<TargetItem, 'id' | 'createdAt'>) => void;
-  onDeleteTarget: (id: string) => void;
   onOpenRoadmap: () => void;
   onOpenNewEntry: () => void;
   onExportPDF: () => void;
@@ -85,10 +82,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   transactions = [],
   onUpdateHabits,
   onUpdateStreak,
-  onToggleTarget,
-  onUpdateTargetCount,
-  onAddTarget,
-  onDeleteTarget,
   onOpenRoadmap,
   onOpenNewEntry,
   onExportPDF,
@@ -119,32 +112,29 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   return (
     <div className="space-y-6 pb-32 md:pb-14">
       {/* Header Banner Perkembangan */}
-      <div 
-        style={isLight ? {
-          boxShadow: '0 4px 20px -2px rgba(0, 0, 0, 0.05)',
-        } : undefined}
-        className={`p-6 sm:p-7 rounded-[28px] relative overflow-hidden border ${
+      <div
+        className={`relative overflow-hidden p-5 sm:p-7 rounded-2xl rounded-b-[28px] border transition-colors text-white ${
           isLight
-            ? 'bg-white border-[1.5px] border-teal-400 text-slate-950 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.05)]'
-            : 'bg-[#111827] border border-[#263449] text-white shadow-md'
+            ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
+            : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'
         }`}
       >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
+        <HeaderCurveOverlay isLight={isLight} idPrefix="progress-hdr" />
+
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 sm:gap-6 relative z-10">
           {/* Sisi Kiri: Nama Judul Fitur */}
           <div className="max-w-xl">
             <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border ${
-                isLight 
-                  ? 'bg-teal-100 border-teal-300 text-teal-950 font-black' 
-                  : 'bg-teal-500/20 border-teal-500/40 text-teal-300'
+              <span className={`inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider ${
+                isLight ? 'text-emerald-300' : 'text-teal-300'
               }`}>
-                <TrendingUp className={`w-3.5 h-3.5 ${isLight ? 'text-teal-800' : 'text-teal-400'}`} />
+                <TrendingUp className="w-3.5 h-3.5" />
                 <span>Fitur Perkembangan</span>
               </span>
             </div>
             
             {/* Judul Fitur: Analisis Pertumbuhan Diri */}
-            <h2 className={`text-2xl sm:text-3xl font-black tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
+            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               Analisis Pertumbuhan Diri
             </h2>
           </div>
@@ -155,10 +145,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
             whileHover={{ scale: 1.015, transition: { duration: 0.2 } }}
-            className={`p-4 sm:p-5 rounded-2xl border min-w-[220px] sm:min-w-[260px] relative overflow-hidden transition-colors duration-300 shrink-0 ${
+            className={`p-4 sm:p-5 rounded-2xl border min-w-[220px] sm:min-w-[260px] relative overflow-hidden transition-colors duration-300 shrink-0 backdrop-blur-md ${
               isLight
-                ? 'bg-gradient-to-br from-teal-50 to-white border-teal-300 shadow-sm'
-                : 'bg-[#111827] border border-[#263449] text-white shadow-md'
+                ? 'bg-white/10 border-emerald-300/30 shadow-sm'
+                : 'bg-white/[0.06] border-teal-400/25 shadow-md'
             }`}
           >
 
@@ -173,7 +163,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             />
 
             <div className={`flex items-center justify-between text-xs font-bold mb-1.5 relative z-10 ${
-              isLight ? 'text-teal-950 font-black' : 'text-teal-300'
+              isLight ? 'text-emerald-200' : 'text-teal-300'
             }`}>
               <span className="uppercase tracking-wider font-black">Kartu Skor</span>
             </div>
@@ -184,34 +174,28 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 initial={{ scale: 1.08, y: -2 }}
                 animate={{ scale: 1, y: 0 }}
                 transition={{ type: 'spring', damping: 20, stiffness: 300 }}
-                className={`text-3xl sm:text-4xl font-black font-mono tracking-tight ${
-                  isLight ? 'text-teal-950' : 'text-white'
-                }`}
+                className="text-3xl sm:text-4xl font-black font-mono tracking-tight text-white"
               >
                 <AnimatedScore value={growthScore} />
               </motion.div>
               <span className={`text-xs font-bold ${
-                isLight ? 'text-teal-900 font-bold' : 'text-teal-300/80'
+                isLight ? 'text-emerald-200/85' : 'text-teal-300/85'
               }`}>
                 Indeks Pertumbuhan
               </span>
             </div>
 
             {/* Bar Progres Animasi Halus */}
-            <div className={`w-full h-1.5 rounded-full overflow-hidden mt-2 relative ${
-              isLight ? 'bg-teal-100' : 'bg-white/10'
-            }`}>
+            <div className="w-full h-1.5 rounded-full overflow-hidden mt-2 relative bg-white/15">
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${Math.min(100, Math.max(0, growthScore))}%` }}
                 transition={{ type: 'spring', damping: 24, stiffness: 140 }}
-                className="h-full rounded-full bg-gradient-to-r from-teal-400 via-sky-400 to-indigo-400"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300"
               />
             </div>
 
-            <p className={`text-[11px] font-semibold mt-1.5 relative z-10 ${
-              isLight ? 'text-slate-700' : 'text-white/50'
-            }`}>
+            <p className="text-[11px] font-semibold mt-1.5 relative z-10 text-white/70">
               Skor akumulasi harian Anda.
             </p>
           </motion.div>

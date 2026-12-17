@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Camera,
   Upload,
@@ -34,6 +35,7 @@ interface ReceiptScannerModalProps {
   onSaveTransaction: (tx: Transaction) => void;
   currencySymbol?: string;
   theme?: 'dark' | 'light';
+  sharedLayoutPrefix?: string;
 }
 
 const CATEGORIES = [
@@ -95,8 +97,14 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
   onSaveTransaction,
   currencySymbol = 'Rp',
   theme = 'dark',
+  sharedLayoutPrefix,
 }) => {
   const isLight = theme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const enableSharedLayout = Boolean(sharedLayoutPrefix && !prefersReducedMotion);
+  const sharedSpring = prefersReducedMotion
+    ? { duration: 0 }
+    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.82 };
 
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState<boolean>(false);
@@ -361,85 +369,116 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
     onClose();
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-      {/* Hidden file inputs */}
-      <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={handleFileChange}
-      />
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={handleFileChange}
-      />
-
-      <div
-        className={`w-full max-w-xl max-h-[92vh] flex flex-col rounded-[28px] border transition-all overflow-hidden relative shadow-2xl ${
-          isLight
-            ? 'bg-white border-slate-200 text-slate-900'
-            : 'bg-[#0F172A] border-slate-800 text-white'
-        }`}
-      >
-        {/* Header Modal */}
-        <div
-          className={`flex items-center justify-between gap-3 p-4 sm:p-5 border-b shrink-0 ${
-            isLight ? 'border-slate-100 bg-slate-50/70' : 'border-slate-800 bg-[#131D31]/80'
-          }`}
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="receipt-scanner-backdrop"
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 overflow-y-auto will-change-[opacity]"
         >
-          <div className="flex items-center gap-3 flex-1 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 ${
-                isLight
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs'
-                  : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-              }`}
-            >
-              <Camera className="w-5 h-5 stroke-[2.2]" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-black tracking-tight truncate">
-                  Pindai Struk Belanja
-                </h3>
-              </div>
-              <p
-                className={`text-xs mt-0.5 leading-snug ${
-                  isLight ? 'text-slate-500' : 'text-slate-400'
-                }`}
-              >
-                Foto nota atau struk kasir, data pengeluaran dicatat otomatis
-              </p>
-            </div>
-          </div>
+          {/* Hidden file inputs */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={handleFileChange}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleFileChange}
+          />
 
-          <button
-            type="button"
-            onClick={() => {
-              stopCamera();
-              onClose();
-            }}
-            aria-label="Tutup pemindai struk"
-            className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+          <motion.div
+            layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-surface` : undefined}
+            initial={
+              enableSharedLayout || prefersReducedMotion
+                ? false
+                : { opacity: 0, scale: 0.975, y: 14 }
+            }
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={
+              enableSharedLayout
+                ? { opacity: 0, transition: { duration: 0.14 } }
+                : prefersReducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { opacity: 0, scale: 0.985, y: 8, transition: { duration: 0.14, ease: 'easeIn' } }
+            }
+            transition={
+              enableSharedLayout
+                ? sharedSpring
+                : prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+            }
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-xl max-h-[92vh] flex flex-col rounded-[28px] border overflow-hidden relative shadow-2xl will-change-[transform,opacity] ${
               isLight
-                ? 'border-slate-200 text-slate-400 hover:text-slate-800 hover:bg-slate-100'
-                : 'border-slate-700/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'bg-white border-slate-200 text-slate-900'
+                : 'bg-[#0F172A] border-slate-800 text-white'
             }`}
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            {/* Header Modal */}
+            <div
+              className={`flex items-center justify-between gap-3 p-4 sm:p-5 border-b shrink-0 ${
+                isLight ? 'border-slate-100 bg-slate-50/70' : 'border-slate-800 bg-[#131D31]/80'
+              }`}
+            >
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <motion.div
+                  layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-icon` : undefined}
+                  transition={sharedSpring}
+                  className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 ${
+                    isLight
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs'
+                      : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                  }`}
+                >
+                  <Camera className="w-5 h-5 stroke-[2.2]" />
+                </motion.div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base sm:text-lg font-black tracking-tight truncate">
+                      Pindai Struk Belanja
+                    </h3>
+                  </div>
+                  <p
+                    className={`text-xs mt-0.5 leading-snug ${
+                      isLight ? 'text-slate-500' : 'text-slate-400'
+                    }`}
+                  >
+                    Foto nota atau struk kasir, data pengeluaran dicatat otomatis
+                  </p>
+                </div>
+              </div>
 
-        {/* Modal Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  onClose();
+                }}
+                aria-label="Tutup pemindai struk"
+                className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                  isLight
+                    ? 'border-slate-200 text-slate-400 hover:text-slate-800 hover:bg-slate-100'
+                    : 'border-slate-700/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
           {/* 1. TAMPILAN AWAL: BELUM ADA FOTO & KAMERA BELUM AKTIF */}
           {!imagePreview && !isCameraActive && (
             <div className="space-y-4 text-center">
@@ -485,7 +524,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
               )}
 
               <div
-                className={`border-2 border-dashed rounded-none p-6 sm:p-8 flex flex-col items-center justify-center gap-4 transition-all font-mono ${
+                className={`border-2 border-dashed rounded-none p-6 sm:p-8 flex flex-col items-center justify-center gap-4 transition-colors duration-150 font-mono ${
                   isLight
                     ? 'border-emerald-300 bg-emerald-50/30 hover:bg-emerald-50/60'
                     : 'border-emerald-500/30 bg-emerald-950/15 hover:bg-emerald-950/25'
@@ -516,7 +555,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                     type="button"
                     disabled={cameraPermissionStatus === 'requesting'}
                     onClick={startLiveCamera}
-                    className="p-3.5 rounded-none flex items-center justify-center gap-2 font-mono font-bold text-xs uppercase tracking-wider transition-all cursor-pointer shadow-md bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.99] disabled:opacity-60"
+                    className="p-3.5 rounded-none flex items-center justify-center gap-2 font-mono font-bold text-xs uppercase tracking-wider transition-[transform,background-color] duration-150 cursor-pointer shadow-md bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.99] disabled:opacity-60"
                   >
                     <Video className="w-4 h-4 stroke-[2.5]" />
                     <span>
@@ -531,7 +570,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                         fileInputRef.current.click();
                       }
                     }}
-                    className={`p-3.5 rounded-none border-2 flex items-center justify-center gap-2 font-mono font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                    className={`p-3.5 rounded-none border-2 flex items-center justify-center gap-2 font-mono font-bold text-xs uppercase tracking-wider transition-colors duration-150 cursor-pointer ${
                       isLight
                         ? 'bg-white border-slate-300 hover:bg-slate-50 text-slate-800'
                         : 'bg-slate-800/70 border-slate-700 hover:bg-slate-800 text-white'
@@ -882,8 +921,10 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
               </button>
             </div>
           )}
-        </div>
-      </div>
-    </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

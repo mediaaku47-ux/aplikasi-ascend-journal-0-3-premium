@@ -7,7 +7,7 @@ const currentDay = realToday.day;
 export const initialUserProfile: UserProfile = {
   name: '',
   greetingTitle: 'Selamat Datang',
-  greetingSubtitle: 'Kelola agenda, kebiasaan, dan keuangan Anda hari ini.',
+  greetingSubtitle: 'Bangun kebiasaan dan capai tujuan.',
   streakDays: 0,
   monthIndex: realToday.monthIndex,
   monthName: realToday.monthName,

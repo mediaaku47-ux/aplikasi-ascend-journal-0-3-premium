@@ -33,6 +33,7 @@ import { dbService, isSupabaseConfigured } from '../../lib/supabaseService';
 import { checkIsAdminUser } from '../../utils/admin';
 import { AdminFeedbackView } from './AdminFeedbackView';
 import { AnimatedCounter } from '../AnimatedCounter';
+import { HeaderCurveOverlay } from '../HeaderCurveOverlay';
 
 interface AdminPortalViewProps {
   currentUser?: User | null;
@@ -385,31 +386,26 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5">
         {/* 1. Header Ringkas Portal Administrator */}
         <div
-          className={`rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 border transition-colors ${
+          className={`relative overflow-hidden rounded-2xl rounded-b-[26px] px-4 py-3.5 sm:px-6 sm:py-4.5 border transition-colors text-white ${
             isLight
-              ? 'bg-white border-slate-200/90 text-slate-900 shadow-[0_1px_4px_rgba(15,23,42,0.04)]'
-              : 'bg-[#0f172a] border-white/10 text-white'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.42)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.68)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-3">
+          <HeaderCurveOverlay isLight={isLight} idPrefix="admin-portal-hdr" />
+          <div className="relative z-10 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="mb-1 flex items-center gap-1.5">
                 {isLoadingStats ? (
-                  <span className={`h-3.5 w-32 rounded animate-pulse inline-block ${skeletonBlock}`} />
+                  <span className="h-3.5 w-32 rounded animate-pulse inline-block bg-white/15" />
                 ) : (
                   <span
                     className={`inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider ${
                       !supabaseConfigured
-                        ? isLight
-                          ? 'text-rose-700'
-                          : 'text-rose-400'
+                        ? 'text-rose-300'
                         : isDbHealthy
-                          ? isLight
-                            ? 'text-emerald-700'
-                            : 'text-emerald-400'
-                          : isLight
-                            ? 'text-amber-700'
-                            : 'text-amber-400'
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
                     }`}
                   >
                     {!supabaseConfigured ? (
@@ -429,7 +425,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                   </span>
                 )}
               </div>
-              <h1 className={`font-['Poppins',sans-serif] text-lg sm:text-2xl font-bold tracking-tight leading-snug truncate`}>
+              <h1 className="font-['Poppins',sans-serif] text-lg sm:text-2xl font-bold tracking-tight leading-snug truncate text-white">
                 Portal Administrator
               </h1>
             </div>

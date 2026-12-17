@@ -3,7 +3,9 @@ import {
   hasPassedDevicePermissionsOnboarding,
   isWebNotificationSupported,
   requestInitialDevicePermissions,
+  subscribeToWebPush,
 } from '../utils/notifications';
+import { initServiceWorkerPushMessageListener } from '../utils/pushNotifications';
 
 interface DeviceNotificationPermissionPromptProps {
   onPermissionChanged?: (status: 'granted' | 'denied' | 'default') => void;
@@ -16,6 +18,12 @@ export const DeviceNotificationPermissionPrompt: React.FC<DeviceNotificationPerm
   useEffect(() => {
     let cancelled = false;
     const alreadyTriggered = hasPassedDevicePermissionsOnboarding();
+    const stopPushMsgListener = initServiceWorkerPushMessageListener();
+
+    // Jika izin notifikasi sudah granted sebelumnya, pastikan PushSubscription VAPID tetap tersinkron ke Supabase
+    if (isWebNotificationSupported() && Notification.permission === 'granted') {
+      void subscribeToWebPush({ requestPermission: false });
+    }
 
     const runPermissionRequests = () => {
       if (cancelled) return;
@@ -35,6 +43,7 @@ export const DeviceNotificationPermissionPrompt: React.FC<DeviceNotificationPerm
 
     return () => {
       cancelled = true;
+      stopPushMsgListener();
       window.removeEventListener('pointerdown', runPermissionRequests, { capture: true });
       window.removeEventListener('keydown', runPermissionRequests, { capture: true });
     };
