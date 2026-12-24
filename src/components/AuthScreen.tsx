@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { 
   Eye, 
@@ -32,7 +32,6 @@ import {
   resetLocalLoginRateLimit,
   syncServerLoginRateLimit,
   reportLoginAttemptToServer,
-  getMaxAttemptsForStage,
   getNextLockoutDurationMs,
   getLockoutDurationLabel,
   formatLockoutCountdown,
@@ -81,6 +80,80 @@ const markPreLoginOnboardingCompleted = (): void => {
     // Ignore storage errors
   }
 };
+
+const useIsolatedLockoutTick = (lockedUntil: number, onExpire?: () => void): number => {
+  const [remainingMs, setRemainingMs] = useState<number>(() =>
+    lockedUntil > 0 ? Math.max(0, lockedUntil - Date.now()) : 0
+  );
+  const expiredRef = useRef(false);
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
+
+  useEffect(() => {
+    expiredRef.current = false;
+    if (lockedUntil <= 0) {
+      setRemainingMs(0);
+      return;
+    }
+
+    let timeoutId: number | null = null;
+    let cancelled = false;
+
+    const tick = () => {
+      if (cancelled) return;
+      const nextRemaining = Math.max(0, lockedUntil - Date.now());
+      setRemainingMs(nextRemaining);
+
+      if (nextRemaining <= 0) {
+        if (!expiredRef.current) {
+          expiredRef.current = true;
+          onExpireRef.current?.();
+        }
+        return;
+      }
+
+      // Align next tick neatly to the second boundary to avoid drift or wasted renders
+      const msToNextSecond = nextRemaining % 1000;
+      const delay = msToNextSecond > 20 ? msToNextSecond : 1000;
+      timeoutId = window.setTimeout(tick, delay);
+    };
+
+    tick();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (timeoutId !== null) {
+          window.clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        tick();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [lockedUntil]);
+
+  return remainingMs;
+};
+
+const LockedButtonCountdown = React.memo<{ lockedUntil: number; onExpire: () => void }>(
+  ({ lockedUntil, onExpire }) => {
+    const remainingMs = useIsolatedLockoutTick(lockedUntil, onExpire);
+    return (
+      <span className="font-['Plus_Jakarta_Sans',sans-serif] font-bold tracking-wider tabular-nums">
+        TUNGGU <span className="font-mono">{formatLockoutCountdown(remainingMs)}</span>
+      </span>
+    );
+  }
+);
+LockedButtonCountdown.displayName = 'LockedButtonCountdown';
 
 interface AuthScreenProps {
   onAuthSuccess: (
@@ -139,16 +212,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [rateLimit, setRateLimit] = useState<LoginRateLimitState>(() =>
     getLocalLoginRateLimit(email)
   );
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const isLockedOut = mode === 'login' && rateLimit.lockedUntil > nowMs;
-  const remainingLockoutMs = isLockedOut ? Math.max(0, rateLimit.lockedUntil - nowMs) : 0;
-  const currentMaxAttempts = getMaxAttemptsForStage(rateLimit.stage);
-  const remainingAttempts = Math.max(0, currentMaxAttempts - rateLimit.failedAttempts);
-  const nextLockoutLabel = getLockoutDurationLabel(getNextLockoutDurationMs(rateLimit.stage));
-  const activeLockoutLabel = getLockoutDurationLabel(
-    getNextLockoutDurationMs(Math.max(0, rateLimit.stage - 1))
-  );
+  const isLockedOut = mode === 'login' && rateLimit.lockedUntil > Date.now();
+  const activeLockoutDurationMs = getNextLockoutDurationMs(Math.max(0, rateLimit.stage - 1));
+  const activeLockoutLabel = getLockoutDurationLabel(activeLockoutDurationMs);
+
+  const handleLockoutExpire = useCallback(() => {
+    const unlocked = getLocalLoginRateLimit(email, Date.now());
+    setRateLimit(unlocked);
+    void syncServerLoginRateLimit(email).then((merged) => {
+      if (merged && isMountedRef.current) {
+        setRateLimit(merged);
+      }
+    });
+  }, [email]);
 
   const dismissRegisterCoachMark = () => {
     setShowRegisterCoachMark(false);
@@ -172,13 +249,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (mode !== 'login') return;
     const localState = getLocalLoginRateLimit(email, Date.now());
     setRateLimit(localState);
-    setNowMs(Date.now());
 
     const timer = window.setTimeout(() => {
       void syncServerLoginRateLimit(email).then((merged) => {
         if (merged && isMountedRef.current) {
           setRateLimit(merged);
-          setNowMs(Date.now());
         }
       });
     }, 180);
@@ -186,26 +261,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, [email, mode]);
 
-  // Perbarui hitung mundur sisa jeda tiap detik dan buka kunci otomatis ketika jeda selesai
+  // Jadwalkan pembukaan kunci tepat saat waktu tunggu berakhir tanpa me-render ulang seluruh form setiap detik
   useEffect(() => {
     if (mode !== 'login' || rateLimit.lockedUntil <= 0) return;
 
-    const intervalId = window.setInterval(() => {
-      const currentNow = Date.now();
-      setNowMs(currentNow);
-      if (currentNow >= rateLimit.lockedUntil) {
-        const unlocked = getLocalLoginRateLimit(email, currentNow);
-        setRateLimit(unlocked);
-        void syncServerLoginRateLimit(email).then((merged) => {
-          if (merged && isMountedRef.current) {
-            setRateLimit(merged);
-          }
-        });
-      }
-    }, 1000);
+    const remaining = rateLimit.lockedUntil - Date.now();
+    if (remaining <= 0) {
+      handleLockoutExpire();
+      return;
+    }
 
-    return () => window.clearInterval(intervalId);
-  }, [email, mode, rateLimit.lockedUntil]);
+    const MAX_TIMEOUT_MS = 2_147_483_647;
+    const timeoutId = window.setTimeout(() => {
+      if (Date.now() >= rateLimit.lockedUntil) {
+        handleLockoutExpire();
+      }
+    }, Math.min(remaining, MAX_TIMEOUT_MS));
+
+    return () => window.clearTimeout(timeoutId);
+  }, [mode, rateLimit.lockedUntil, handleLockoutExpire]);
 
   const clearFieldError = (field: keyof AuthFieldErrors) => {
     setFieldErrors((prev) => {
@@ -259,12 +333,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     const localUpdated = recordLocalFailedLoginAttempt(email, Date.now());
     if (isMountedRef.current) {
       setRateLimit(localUpdated);
-      setNowMs(Date.now());
     }
     const serverMerged = await reportLoginAttemptToServer(email, 'failure');
     if (serverMerged && isMountedRef.current) {
       setRateLimit(serverMerged);
-      setNowMs(Date.now());
     }
   };
 
@@ -276,7 +348,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       const localCheck = getLocalLoginRateLimit(email, currentNow);
       if (localCheck.lockedUntil > currentNow) {
         setRateLimit(localCheck);
-        setNowMs(currentNow);
         return;
       }
     }
@@ -296,7 +367,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         if (serverCheck && serverCheck.lockedUntil > nowAfterSync) {
           if (isMountedRef.current) {
             setRateLimit(serverCheck);
-            setNowMs(nowAfterSync);
           }
           setLoading(false);
           return;
@@ -916,48 +986,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         <span>{fieldErrors.password}</span>
                       </p>
                     )}
-
-                    {/* Pembatasan Percobaan Kata Sandi Bertingkat (Hanya pada Mode Masuk) */}
-                    {mode === 'login' && isLockedOut && (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className="mt-2.5 p-3 rounded-2xl border bg-rose-50 border-rose-200 text-rose-900 dark:bg-[#101B33] dark:border-rose-400/40 dark:text-rose-100 flex items-start gap-2.5"
-                      >
-                        <Clock className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-300" />
-                        <div className="min-w-0 flex-1 text-[11.5px] leading-relaxed font-['Plus_Jakarta_Sans',sans-serif]">
-                          <p className="font-bold text-rose-800 dark:text-rose-200">
-                            Akses masuk dijeda sementara ({activeLockoutLabel})
-                          </p>
-                          <p className="mt-0.5 text-rose-700/95 dark:text-rose-200/90">
-                            Demi keamanan akun Anda setelah terlalu banyak percobaan salah, silakan coba lagi dalam{' '}
-                            <span className="font-mono font-bold tabular-nums text-rose-900 dark:text-white">
-                              {formatLockoutCountdown(remainingLockoutMs)}
-                            </span>
-                            .
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {mode === 'login' && !isLockedOut && rateLimit.failedAttempts > 0 && (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className="mt-2.5 p-2.5 px-3 rounded-2xl border bg-amber-50 border-amber-200 text-amber-900 dark:bg-[#101B33] dark:border-amber-400/40 dark:text-amber-100 flex items-start gap-2"
-                      >
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
-                        <p className="text-[11.5px] font-medium leading-snug font-['Plus_Jakarta_Sans',sans-serif]">
-                          Percobaan salah{' '}
-                          <span className="font-mono font-bold tabular-nums">
-                            {rateLimit.failedAttempts}/{currentMaxAttempts}
-                          </span>
-                          . Sisa{' '}
-                          <span className="font-mono font-bold tabular-nums">{remainingAttempts}</span>{' '}
-                          kesempatan sebelum jeda {nextLockoutLabel}.
-                        </p>
-                      </div>
-                    )}
                   </div>
 
                   {/* Register: Konfirmasi Kata Sandi */}
@@ -1080,7 +1108,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                             ? 'Berhasil masuk'
                             : 'Akun berhasil dibuat'
                           : isLockedOut
-                            ? `Akses masuk dijeda selama ${formatLockoutCountdown(remainingLockoutMs)}`
+                            ? `Akses masuk dikunci sementara selama ${activeLockoutLabel}`
                             : undefined
                       }
                       initial={false}
@@ -1182,9 +1210,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                             className="flex items-center justify-center gap-2 whitespace-nowrap px-6"
                           >
                             <Clock className="w-4 h-4 shrink-0" />
-                            <span className="font-['Plus_Jakarta_Sans',sans-serif] font-bold tracking-wider tabular-nums">
-                              TUNGGU {formatLockoutCountdown(remainingLockoutMs)}
-                            </span>
+                            <LockedButtonCountdown
+                              lockedUntil={rateLimit.lockedUntil}
+                              onExpire={handleLockoutExpire}
+                            />
                           </motion.span>
                         ) : loading ? (
                           <motion.span

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { motion, AnimatePresence, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import { motion, AnimatePresence, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react';
 import { getAvatarSignedUrl } from '../lib/avatarService';
 import { 
   Eye, 
@@ -118,25 +118,33 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
   const walletCardRef = useRef<HTMLElement | null>(null);
   const featuresSectionRef = useRef<HTMLElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
-  const { scrollY } = useScroll();
-  const headerCurveY = useTransform(scrollY, [0, 180], [0, 14]);
-  const headerCurveOpacity = useTransform(scrollY, [0, 180], [1, 0.72]);
-  const heroIllusY = useTransform(scrollY, [0, 260], [0, 16]);
-  const heroIllusOpacity = useTransform(scrollY, [0, 260], [1, 0.88]);
-  const heroGlowY = useTransform(scrollY, [0, 260], [0, 24]);
+  const { scrollY, scrollYProgress: pageProgress } = useScroll();
+  const smoothScrollY = useSpring(scrollY, { stiffness: 150, damping: 28, mass: 0.4 });
+  const smoothPageProgress = useSpring(pageProgress, { stiffness: 160, damping: 30, mass: 0.35 });
+
+  const headerCurveY = useTransform(smoothScrollY, [0, 200], [0, 16]);
+  const headerCurveOpacity = useTransform(smoothScrollY, [0, 200], [1, 0.72]);
+  const heroTextY = useTransform(smoothScrollY, [0, 240], [0, -8]);
+  const heroIllusY = useTransform(smoothScrollY, [0, 280], [0, 20]);
+  const heroIllusScale = useTransform(smoothScrollY, [0, 280], [1, 0.965]);
+  const heroIllusOpacity = useTransform(smoothScrollY, [0, 280], [1, 0.86]);
+  const heroGlowY = useTransform(smoothScrollY, [0, 280], [0, 28]);
 
   const { scrollYProgress: walletProgress } = useScroll({
     target: walletCardRef,
     offset: ['start end', 'end start'],
   });
-  const walletGlowY = useTransform(walletProgress, [0, 1], [-14, 18]);
-  const todayGlowY = useTransform(walletProgress, [0, 1], [-8, 12]);
+  const smoothWalletProgress = useSpring(walletProgress, { stiffness: 150, damping: 28, mass: 0.4 });
+  const walletGlowY = useTransform(smoothWalletProgress, [0, 1], [-16, 20]);
+  const todayGlowY = useTransform(smoothWalletProgress, [0, 1], [-10, 14]);
 
   const { scrollYProgress: featuresProgress } = useScroll({
     target: featuresSectionRef,
     offset: ['start end', 'end start'],
   });
-  const featuresAuraY = useTransform(featuresProgress, [0, 1], [-14, 14]);
+  const smoothFeaturesProgress = useSpring(featuresProgress, { stiffness: 150, damping: 28, mass: 0.4 });
+  const featuresAuraY = useTransform(smoothFeaturesProgress, [0, 1], [-16, 16]);
+  const scrollProgressOpacity = useTransform(smoothScrollY, [0, 48], [0, 1]);
 
   const shouldStagger = staggerEntrance && !prefersReducedMotion;
   const isDesktopViewport = useIsDesktopViewport();
@@ -316,15 +324,28 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
 
   return (
     <div 
-      className={`w-full max-w-[1020px] mx-auto ${isLight ? 'bg-white text-slate-900' : 'bg-[#090D16] text-white'} px-3.5 md:px-0 pt-0 pb-[92px] sm:pb-[96px] font-sans selection:bg-[#2DD4BF]/30 transition-colors duration-200`}
+      className={`w-full max-w-[1020px] mx-auto ${isLight ? 'bg-white text-slate-900' : 'bg-[#090D16] text-white'} px-3.5 md:px-0 pt-0 pb-[calc(96px+env(safe-area-inset-bottom,0px))] sm:pb-[calc(100px+env(safe-area-inset-bottom,0px))] font-sans selection:bg-[#2DD4BF]/30 transition-colors duration-200`}
       style={isLight ? {
         backgroundColor: '#FFFFFF',
       } : undefined}
     >
       
-      {/* 1. HEADER ATAS (KHUSUS LAYAR HP - FLUID CURVED HEADER + OVERLAY) */}
+      {/* Indikator progres scroll halus berbasis GPU (hanya terlihat saat pengguna menggulir) */}
+      {!prefersReducedMotion && (
+        <motion.div
+          aria-hidden="true"
+          style={{ scaleX: smoothPageProgress, opacity: scrollProgressOpacity }}
+          className={`md:hidden fixed top-[env(safe-area-inset-top,0px)] inset-x-0 h-[2.5px] origin-left z-50 pointer-events-none will-change-[transform,opacity] ${
+            isLight
+              ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500'
+              : 'bg-gradient-to-r from-teal-400 via-cyan-300 to-emerald-400'
+          }`}
+        />
+      )}
+
+      {/* 1. HEADER ATAS (KHUSUS LAYAR HP - FULL-BLEED TOP SAFE AREA + FLUID CURVED HEADER) */}
       <header
-        className={`md:hidden relative overflow-hidden -mx-3.5 px-4 pt-3 pb-3.5 mb-3 flex items-center justify-between rounded-b-[26px] border-b transition-colors duration-200 ${
+        className={`md:hidden relative overflow-hidden -mx-3.5 px-4 pt-[calc(12px+env(safe-area-inset-top,0px))] pb-3.5 mb-3 flex items-center justify-between rounded-b-[26px] border-b transition-colors duration-200 ${
           isLight
             ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 text-white shadow-[0_10px_26px_-10px_rgba(3,45,34,0.48)]'
             : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 text-white shadow-[0_10px_26px_-10px_rgba(0,0,0,0.72)]'
@@ -373,7 +394,10 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
         style={{ fontFamily: "'Poppins', 'Inter', -apple-system, sans-serif" }}
       >
         {/* Tipografi & Teks: Susunan Vertikal Rapi di Sisi Kiri */}
-        <div className="relative z-10 max-w-[55%] sm:max-w-[54%] pr-2">
+        <motion.div
+          style={prefersReducedMotion ? undefined : { y: heroTextY }}
+          className="relative z-10 max-w-[55%] sm:max-w-[54%] pr-2 will-change-transform"
+        >
           {/* Sapaan Halo di atas Nama Pengguna */}
           <span className={`block text-[11px] sm:text-xs font-bold tracking-wider uppercase mb-0.5 ${
             isLight ? 'text-teal-700' : 'text-teal-400'
@@ -412,7 +436,7 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
               return rawSubtitle;
             })()}
           </p>
-        </div>
+        </motion.div>
 
         {/* Ilustrasi di Sisi Kanan: Menyatu Proporsional dengan Halaman + Kedalaman Parallax Halus */}
         <div className="relative shrink-0 max-w-[44%] sm:max-w-[45%] flex items-center justify-end select-none pointer-events-none">
@@ -430,7 +454,7 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
             </motion.div>
           )}
           <motion.div
-            style={prefersReducedMotion ? undefined : { y: heroIllusY, opacity: heroIllusOpacity }}
+            style={prefersReducedMotion ? undefined : { y: heroIllusY, scale: heroIllusScale, opacity: heroIllusOpacity }}
             className="w-full flex items-center justify-end will-change-[transform,opacity]"
           >
             <NexAlignHeroIllustration 
@@ -818,7 +842,13 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
       </div>
 
       {/* 4. KARTU AKSES CEPAT (Aksi Harian Mandiri) */}
-      <div className={`mb-4 sm:mb-5 ${shouldStagger ? 'dashboard-rise-item dashboard-rise-4' : ''}`}>
+      <motion.div
+        initial={prefersReducedMotion ? false : { y: 12, opacity: 0.92 }}
+        whileInView={{ y: 0, opacity: 1 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+        className={`mb-4 sm:mb-5 ${shouldStagger ? 'dashboard-rise-item dashboard-rise-4' : ''}`}
+      >
         <QuickAccessSection
           onNavigateToTab={onNavigateToTab}
           tasks={tasks}
@@ -831,11 +861,15 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
           onOpenNewEntry={onOpenNewEntry}
           currencySymbol={currencySymbol}
         />
-      </div>
+      </motion.div>
 
       {/* 5. SECTION FITUR UTAMA (Halaman Terbuka, Tanpa Menggunakan Kartu) */}
-      <section 
+      <motion.section 
         ref={featuresSectionRef}
+        initial={prefersReducedMotion ? false : { y: 14, opacity: 0.92 }}
+        whileInView={{ y: 0, opacity: 1 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.46, ease: [0.22, 1, 0.36, 1] }}
         className={`w-full mb-4 sm:mb-5 px-0.5 py-0.5 relative ${shouldStagger ? 'dashboard-rise-item dashboard-rise-5' : ''}`}
       >
         {/* Lapisan Aksen Dekoratif Halus Berbasis GPU di Belakang Grid Fitur */}
@@ -1004,10 +1038,16 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
       {/* 6. CAROUSEL / SLIDER TARGET DI BAWAH PEMILIHAN FITUR */}
-      <div className={`px-0.5 ${shouldStagger ? 'dashboard-rise-item dashboard-rise-6' : ''}`}>
+      <motion.div
+        initial={prefersReducedMotion ? false : { y: 14, opacity: 0.92 }}
+        whileInView={{ y: 0, opacity: 1 }}
+        viewport={{ once: true, amount: 0.1 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+        className={`px-0.5 ${shouldStagger ? 'dashboard-rise-item dashboard-rise-6' : ''}`}
+      >
         <TargetCarouselSection
           targets={targets}
           currencySymbol={currencySymbol}
@@ -1015,7 +1055,7 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
           onNavigateToTab={onNavigateToTab}
           enableSharedLayout={!isDesktopViewport && !suppressTargetSharedLayout}
         />
-      </div>
+      </motion.div>
     </div>
   );
 };

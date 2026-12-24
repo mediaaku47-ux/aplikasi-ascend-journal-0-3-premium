@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { 
   Mic, 
@@ -16,8 +16,7 @@ import { getRealToday, toISODateString, formatReadableDate } from '../utils/date
 import { triggerConfetti } from '../utils/confetti';
 import { VoiceNoteRecorderModal } from './VoiceNoteRecorderModal';
 import { ReceiptScannerModal } from './ReceiptScannerModal';
-import { primeMicrophoneStream } from '../utils/voiceRecorder';
-import { useIsDesktopViewport } from '../hooks/useIsDesktopViewport';
+import { primeMicrophoneStream, clearPrimedMicrophoneStream } from '../utils/voiceRecorder';
 
 interface QuickAccessSectionProps {
   onNavigateToTab: (tab: NavTab) => void;
@@ -48,22 +47,19 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
 }) => {
   const isLight = theme === 'light';
   const prefersReducedMotion = useReducedMotion();
-  const isDesktopViewport = useIsDesktopViewport();
-  const enableSharedLayout = !prefersReducedMotion && !isDesktopViewport;
-  const sharedSpring = prefersReducedMotion
+  const cardTapTransition = prefersReducedMotion
     ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.82 };
+    : { duration: 0.12, ease: [0.22, 1, 0.36, 1] as const };
   const realToday = getRealToday();
   const effectiveDay = currentDay || realToday.day;
 
   const doneTasksToday = tasks.filter((t) => t.days[effectiveDay] === 'done').length;
   const totalTasksToday = tasks.length;
 
-  // State Modal Perekam Suara
-  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
-
-  // State Modal Kamera Struk AI
-  const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
+  // State modal eksklusif agar AUDIO dan STRUK tidak pernah saling menimpa
+  const [activeQuickModal, setActiveQuickModal] = useState<'voice' | 'receipt' | null>(null);
+  const isVoiceModalOpen = activeQuickModal === 'voice';
+  const isReceiptModalOpen = activeQuickModal === 'receipt';
 
   // State Modal Transaksi Cepat
   const [isQuickTxOpen, setIsQuickTxOpen] = useState(false);
@@ -72,11 +68,47 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
   const [txTitle, setTxTitle] = useState<string>('');
   const [txCategory, setTxCategory] = useState<string>('Makanan & Minuman');
   const [quickToast, setQuickToast] = useState<string | null>(null);
+  const quickToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (quickToastTimerRef.current !== null) {
+        window.clearTimeout(quickToastTimerRef.current);
+        quickToastTimerRef.current = null;
+      }
+      clearPrimedMicrophoneStream();
+    };
+  }, []);
+
+  const handleOpenVoiceModal = () => {
+    setIsQuickTxOpen(false);
+    setActiveQuickModal('voice');
+    primeMicrophoneStream();
+  };
+
+  const handleOpenReceiptModal = () => {
+    clearPrimedMicrophoneStream();
+    setIsQuickTxOpen(false);
+    setActiveQuickModal('receipt');
+  };
+
+  const handleCloseVoiceModal = () => {
+    clearPrimedMicrophoneStream();
+    setActiveQuickModal((prev) => (prev === 'voice' ? null : prev));
+  };
+
+  const handleCloseReceiptModal = () => {
+    setActiveQuickModal((prev) => (prev === 'receipt' ? null : prev));
+  };
 
   const showNotification = (msg: string) => {
+    if (quickToastTimerRef.current !== null) {
+      window.clearTimeout(quickToastTimerRef.current);
+    }
     setQuickToast(msg);
-    setTimeout(() => {
+    quickToastTimerRef.current = window.setTimeout(() => {
       setQuickToast(null);
+      quickToastTimerRef.current = null;
     }, 3200);
   };
 
@@ -229,15 +261,11 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
           {/* KARTU 1: CATAT DENGAN REKAMAN SUARA */}
           <motion.button
             type="button"
-            layoutId={enableSharedLayout ? 'qa-voice-surface' : undefined}
-            transition={sharedSpring}
-            whileHover={prefersReducedMotion ? undefined : { y: -2 }}
-            whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
-            onClick={() => {
-              primeMicrophoneStream();
-              setIsVoiceModalOpen(true);
-            }}
-            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-colors duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md ${
+            whileHover={prefersReducedMotion ? undefined : { y: -1.5 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.96, opacity: 0.92 }}
+            transition={cardTapTransition}
+            onClick={handleOpenVoiceModal}
+            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md will-change-[transform,opacity] ${
               isLight
                 ? 'bg-gradient-to-b from-[#FFFBFB] via-[#FFF6F8] to-[#FFEFF3] hover:from-white hover:to-[#FFE7ED] border-rose-200/80 hover:border-rose-300 text-slate-900'
                 : 'bg-gradient-to-b from-[#131d2e] to-[#0d1522] hover:from-[#17243a] hover:to-[#101b2c] border-[#223147] hover:border-rose-500/40 text-slate-100 shadow-black/20'
@@ -245,7 +273,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
             title="Catat dengan Rekaman Suara"
           >
             {/* Top Border Subtle Highlight */}
-            <div className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] transition-opacity duration-300 ${
+            <div className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] transition-opacity duration-150 ${
               isLight
                 ? 'bg-gradient-to-r from-transparent via-rose-400 to-transparent opacity-60 group-hover:opacity-100'
                 : 'bg-gradient-to-r from-transparent via-rose-500/80 to-transparent opacity-40 group-hover:opacity-100'
@@ -256,7 +284,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
               aria-hidden="true"
               viewBox="0 0 160 64"
               preserveAspectRatio="none"
-              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-300 group-hover:scale-[1.03] origin-bottom"
+              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-150 group-hover:scale-[1.03] origin-bottom will-change-transform"
             >
               <defs>
                 <linearGradient id="qa-wave-rose-a" x1="0%" y1="100%" x2="100%" y2="0%">
@@ -282,17 +310,15 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
 
             {/* Baris Atas: Ikon + Badge Status */}
             <div className="flex items-center justify-between w-full relative z-10 mb-2">
-              <motion.div
-                layoutId={enableSharedLayout ? 'qa-voice-icon' : undefined}
-                transition={sharedSpring}
-                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-colors duration-300 shadow-xs ${
+              <div
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-colors duration-150 shadow-xs ${
                   isLight 
                     ? 'bg-rose-500 text-white shadow-rose-500/20 group-hover:bg-rose-600' 
                     : 'bg-rose-500/15 text-rose-400 border border-rose-500/30 group-hover:bg-rose-500/25 group-hover:text-rose-300 group-hover:border-rose-400/60'
                 }`}
               >
                 <Mic className="w-4.5 h-4.5 sm:w-5 sm:h-5 stroke-[2.2]" />
-              </motion.div>
+              </div>
 
               <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wider ${
                 isLight
@@ -402,12 +428,11 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
           {/* KARTU 3: KAMERA STRUK AI */}
           <motion.button
             type="button"
-            layoutId={enableSharedLayout ? 'qa-receipt-surface' : undefined}
-            transition={sharedSpring}
-            whileHover={prefersReducedMotion ? undefined : { y: -2 }}
-            whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
-            onClick={() => setIsReceiptModalOpen(true)}
-            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-colors duration-200 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md ${
+            whileHover={prefersReducedMotion ? undefined : { y: -1.5 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.96, opacity: 0.92 }}
+            transition={cardTapTransition}
+            onClick={handleOpenReceiptModal}
+            className={`group relative overflow-hidden rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer border min-h-[118px] sm:min-h-[124px] select-none shadow-xs hover:shadow-md will-change-[transform,opacity] ${
               isLight
                 ? 'bg-gradient-to-b from-[#F8FCFA] via-[#F1FAF6] to-[#E8F6EF] hover:from-white hover:to-[#DFF2E9] border-emerald-200/80 hover:border-emerald-300 text-slate-900'
                 : 'bg-gradient-to-b from-[#13231e] to-[#0c1814] hover:from-[#182b25] hover:to-[#10201a] border-[#1e382f] hover:border-emerald-500/40 text-slate-100 shadow-black/20'
@@ -415,7 +440,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
             title="Scan Struk Belanja dengan Kamera AI"
           >
             {/* Top Border Subtle Highlight */}
-            <div className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] transition-opacity duration-300 ${
+            <div className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] transition-opacity duration-150 ${
               isLight
                 ? 'bg-gradient-to-r from-transparent via-emerald-400 to-transparent opacity-60 group-hover:opacity-100'
                 : 'bg-gradient-to-r from-transparent via-emerald-400/80 to-transparent opacity-40 group-hover:opacity-100'
@@ -426,7 +451,7 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
               aria-hidden="true"
               viewBox="0 0 160 64"
               preserveAspectRatio="none"
-              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-300 group-hover:scale-[1.03] origin-bottom"
+              className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-14 sm:h-16 z-0 transition-transform duration-150 group-hover:scale-[1.03] origin-bottom will-change-transform"
             >
               <defs>
                 <linearGradient id="qa-wave-emerald-a" x1="0%" y1="100%" x2="100%" y2="0%">
@@ -452,17 +477,15 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
 
             {/* Baris Atas: Ikon + Badge Status */}
             <div className="flex items-center justify-between w-full relative z-10 mb-2">
-              <motion.div
-                layoutId={enableSharedLayout ? 'qa-receipt-icon' : undefined}
-                transition={sharedSpring}
-                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-colors duration-300 shadow-xs relative ${
+              <div
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-colors duration-150 shadow-xs relative ${
                   isLight 
                     ? 'bg-emerald-700 text-white shadow-emerald-700/20 group-hover:bg-emerald-800' 
                     : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 group-hover:bg-emerald-500/25 group-hover:text-emerald-300 group-hover:border-emerald-400/60'
                 }`}
               >
                 <Camera className="w-4.5 h-4.5 sm:w-5 sm:h-5 stroke-[2.2]" />
-              </motion.div>
+              </div>
 
               <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wider ${
                 isLight
@@ -494,21 +517,19 @@ export const QuickAccessSection: React.FC<QuickAccessSectionProps> = ({
       {/* Modal Perekam Suara Langsung */}
       <VoiceNoteRecorderModal
         isOpen={isVoiceModalOpen}
-        onClose={() => setIsVoiceModalOpen(false)}
+        onClose={handleCloseVoiceModal}
         onFinishSaveDirectly={handleSaveVoiceNote}
         theme={theme}
         title="Catat Suara Cepat"
-        sharedLayoutPrefix={enableSharedLayout ? 'qa-voice' : undefined}
       />
 
       {/* Modal Kamera Struk AI */}
       <ReceiptScannerModal
         isOpen={isReceiptModalOpen}
-        onClose={() => setIsReceiptModalOpen(false)}
+        onClose={handleCloseReceiptModal}
         onSaveTransaction={handleSaveScannedReceipt}
         currencySymbol={currencySymbol}
         theme={theme}
-        sharedLayoutPrefix={enableSharedLayout ? 'qa-receipt' : undefined}
       />
 
       {/* Modal Dialog Catat Transaksi Cepat */}

@@ -510,7 +510,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       isLight ? 'bg-slate-50/60 text-slate-800' : 'bg-[#080E21] text-slate-100'
     }`}>
       {/* 1. HEADER ATAS (KONSISTEN DENGAN GAYA BERANDA: MELENGKUNG + OVERLAY) */}
-      <div className={`relative overflow-hidden mx-0 mt-3 sm:mt-4 py-3.5 sm:py-4 px-4 sm:px-6 rounded-none border-y transition-colors duration-200 text-white ${
+      <div className={`relative z-0 overflow-hidden mx-0 -mt-6 pt-[calc(24px+14px)] pb-3.5 md:-mt-[22px] md:pt-[calc(22px+16px)] md:pb-4 px-4 sm:px-6 rounded-none border-b transition-colors duration-200 text-white ${
         isLight
           ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]'
           : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'

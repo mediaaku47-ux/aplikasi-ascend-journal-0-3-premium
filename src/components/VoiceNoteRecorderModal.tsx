@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useBodyScrollLock } from '../utils/scrollLock';
+import { useKeyboardInset } from '../utils/useKeyboardInset';
 import { 
   Mic, 
   MicOff, 
@@ -39,14 +42,11 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
   onApplyToForm,
   theme = 'dark',
   title = 'Catatan Suara Instan',
-  sharedLayoutPrefix,
 }) => {
   const isLight = theme === 'light';
   const prefersReducedMotion = useReducedMotion();
-  const enableSharedLayout = Boolean(sharedLayoutPrefix && !prefersReducedMotion);
-  const sharedSpring = prefersReducedMotion
-    ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.82 };
+  useBodyScrollLock(isOpen);
+  const { keyboardInset, viewportHeight, isKeyboardOpen } = useKeyboardInset(isOpen);
 
   const [recorderState, setRecorderState] = useState<VoiceRecorderState>({
     isRecording: false,
@@ -69,6 +69,15 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
   const isMobile = isMobileDevice();
 
   const controllerRef = useRef<VoiceRecorderController | null>(null);
+  const sessionIdRef = useRef(0);
+  const keyboardFocusTimerRef = useRef<number | null>(null);
+
+  const clearKeyboardFocusTimer = () => {
+    if (keyboardFocusTimerRef.current !== null) {
+      window.clearTimeout(keyboardFocusTimerRef.current);
+      keyboardFocusTimerRef.current = null;
+    }
+  };
 
   // Inisialisasi controller
   useEffect(() => {
@@ -77,6 +86,8 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
     });
 
     return () => {
+      sessionIdRef.current += 1;
+      clearKeyboardFocusTimer();
       clearPrimedMicrophoneStream();
       controllerRef.current?.cancelRecording();
     };
@@ -84,6 +95,9 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
 
   // Mulai merekam & minta izin mikrofon secara langsung saat modal dibuka
   useEffect(() => {
+    sessionIdRef.current += 1;
+    clearKeyboardFocusTimer();
+
     if (isOpen) {
       setIsTranscribing(false);
       setTranscribeError(null);
@@ -119,10 +133,13 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
   };
 
   const handleSwitchToKeyboard = () => {
+    sessionIdRef.current += 1;
+    clearKeyboardFocusTimer();
     clearPrimedMicrophoneStream();
     controllerRef.current?.cancelRecording();
     setIsKeyboardMode(true);
-    window.setTimeout(() => {
+    keyboardFocusTimerRef.current = window.setTimeout(() => {
+      keyboardFocusTimerRef.current = null;
       keyboardTextareaRef.current?.focus();
     }, 30);
   };
@@ -130,8 +147,9 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
   const resolveFinalTranscript = async (
     rawTranscript: string,
     fallbackTranscript: string,
-    audioUrl?: string
-  ): Promise<{ text: string; error?: string }> => {
+    audioUrl: string | undefined,
+    activeSession: number
+  ): Promise<{ text: string; error?: string; cancelled?: boolean }> => {
     if (rawTranscript) return { text: rawTranscript };
     if (!audioUrl) return { text: fallbackTranscript };
 
@@ -139,6 +157,9 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
     setTranscribeError(null);
     try {
       const res = await transcribeAudioWithAI(audioUrl);
+      if (sessionIdRef.current !== activeSession) {
+        return { text: fallbackTranscript, cancelled: true };
+      }
       if (res.transcript) {
         setRecorderState((prev) => ({ ...prev, transcript: res.transcript }));
         return { text: res.transcript };
@@ -148,7 +169,9 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
       }
       return { text: fallbackTranscript };
     } finally {
-      setIsTranscribing(false);
+      if (sessionIdRef.current === activeSession) {
+        setIsTranscribing(false);
+      }
     }
   };
 
@@ -178,8 +201,11 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
       return;
     }
 
+    const activeSession = sessionIdRef.current;
     const result = await controllerRef.current.stopRecording();
-    const resolved = await resolveFinalTranscript(result.rawTranscript, result.transcript, result.audioUrl);
+    if (sessionIdRef.current !== activeSession) return;
+    const resolved = await resolveFinalTranscript(result.rawTranscript, result.transcript, result.audioUrl, activeSession);
+    if (resolved.cancelled || sessionIdRef.current !== activeSession) return;
 
     if (resolved.error && result.audioUrl) {
       setTranscribeError(resolved.error);
@@ -222,8 +248,11 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
       return;
     }
 
+    const activeSession = sessionIdRef.current;
     const result = await controllerRef.current.stopRecording();
-    const resolved = await resolveFinalTranscript(result.rawTranscript, result.transcript, result.audioUrl);
+    if (sessionIdRef.current !== activeSession) return;
+    const resolved = await resolveFinalTranscript(result.rawTranscript, result.transcript, result.audioUrl, activeSession);
+    if (resolved.cancelled || sessionIdRef.current !== activeSession) return;
 
     if (resolved.error && result.audioUrl) {
       setTranscribeError(resolved.error);
@@ -244,7 +273,9 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
 
   const handleRetryTranscription = async () => {
     if (!pendingRecording?.audioUrl || isTranscribing) return;
-    const resolved = await resolveFinalTranscript('', pendingRecording.fallbackTranscript, pendingRecording.audioUrl);
+    const activeSession = sessionIdRef.current;
+    const resolved = await resolveFinalTranscript('', pendingRecording.fallbackTranscript, pendingRecording.audioUrl, activeSession);
+    if (resolved.cancelled || sessionIdRef.current !== activeSession) return;
     if (resolved.error) {
       setTranscribeError(resolved.error);
       return;
@@ -262,41 +293,49 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
   };
 
   const handleCancel = () => {
-    if (isTranscribing) return;
+    sessionIdRef.current += 1;
+    clearKeyboardFocusTimer();
+    setIsTranscribing(false);
     clearPrimedMicrophoneStream();
     controllerRef.current?.cancelRecording();
     onClose();
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
           key="voice-recorder-backdrop"
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0 } }
+              : { opacity: 0, transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] } }
+          }
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+          onClick={handleCancel}
+          style={isKeyboardOpen ? { paddingBottom: `${keyboardInset}px` } : undefined}
+          className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 overscroll-none transition-[padding-bottom] duration-150 ease-out will-change-[opacity]"
         >
           <motion.div
-            layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-surface` : undefined}
-            initial={
-              enableSharedLayout || prefersReducedMotion
-                ? false
-                : { opacity: 0, scale: 0.95, y: 12 }
-            }
-            animate={{ opacity: 1, scale: 1, y: 0 }}
+            initial={prefersReducedMotion ? false : { y: '105%' }}
+            animate={{ y: 0 }}
             exit={
-              enableSharedLayout
-                ? { opacity: 0, transition: { duration: 0.14 } }
-                : prefersReducedMotion
+              prefersReducedMotion
                 ? { opacity: 0, transition: { duration: 0 } }
-                : { opacity: 0, scale: 0.96, y: 8, transition: { duration: 0.16 } }
+                : { y: '105%', transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] } }
             }
-            transition={sharedSpring}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+            }
+            style={isKeyboardOpen ? { maxHeight: `${Math.max(220, viewportHeight - 16)}px` } : undefined}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-lg rounded-[28px] border shadow-2xl overflow-hidden relative transition-colors duration-200 ${
+            className={`w-full max-w-lg max-h-[88vh] max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[24px] sm:rounded-[28px] border-t border-x sm:border shadow-2xl relative opacity-100 will-change-transform ${
               isLight
                 ? 'bg-white border-slate-200 text-slate-900 shadow-teal-900/10'
                 : 'bg-[#0f172a] border-[#22334d] text-white shadow-cyan-950/40'
@@ -310,9 +349,7 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
               isLight ? 'border-slate-100 bg-slate-50/60' : 'border-white/10 bg-white/[0.02]'
             }`}>
               <div className="flex items-center gap-3">
-                <motion.div
-                  layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-icon` : undefined}
-                  transition={sharedSpring}
+                <div
                   className={`w-10 h-10 rounded-2xl flex items-center justify-center border shadow-xs ${
                     recorderState.isRecording
                       ? 'bg-rose-500/20 text-rose-500 border-rose-500/30 animate-pulse'
@@ -322,7 +359,7 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
                   }`}
                 >
                   <Mic className="w-5 h-5" />
-                </motion.div>
+                </div>
                 <div>
                   <h3 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
                     <span>{title}</span>
@@ -352,16 +389,7 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
             </div>
 
             {/* Konten Utama */}
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { duration: 0.22, delay: enableSharedLayout ? 0.08 : 0 }
-              }
-              className="p-5 sm:p-6 space-y-5"
-            >
+            <div className="p-5 sm:p-6 space-y-5">
           {/* MODE FALLBACK: KETIK / DIKTE LEWAT KEYBOARD HP */}
           {isKeyboardMode && (
             <div className="space-y-2.5">
@@ -473,7 +501,7 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
           {!isKeyboardMode && recorderState.permissionStatus !== 'denied' && recorderState.permissionStatus !== 'unsupported' && (
             <div className="space-y-4">
               {/* Visualizer Gelombang & Timer */}
-              <div className={`p-6 rounded-3xl border flex flex-col items-center justify-center gap-3 relative overflow-hidden transition-all ${
+              <div className={`p-6 rounded-3xl border flex flex-col items-center justify-center gap-3 relative overflow-hidden transition-colors duration-150 ${
                 isLight
                   ? 'bg-gradient-to-b from-teal-50/50 to-slate-50 border-teal-200/80'
                   : 'bg-gradient-to-b from-[#132035] to-[#0c1322] border-teal-500/25'
@@ -536,7 +564,7 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
                   </span>
                 </div>
 
-                <div className={`p-4 rounded-2xl border min-h-[90px] max-h-44 overflow-y-auto custom-scrollbar text-xs leading-relaxed font-semibold transition-all ${
+                <div className={`p-4 rounded-2xl border min-h-[90px] max-h-44 overflow-y-auto custom-scrollbar text-xs leading-relaxed font-semibold transition-colors duration-150 ${
                   isTranscribing
                     ? isLight
                       ? 'bg-teal-50/70 border-teal-200 text-teal-900'
@@ -626,7 +654,7 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
                   : recorderState.permissionStatus === 'denied' ||
                     recorderState.permissionStatus === 'unsupported')
               }
-              className={`px-6 py-3 rounded-xl text-xs font-black transition-all cursor-pointer shadow-lg flex items-center justify-center gap-2 text-white ${
+              className={`px-6 py-3 rounded-xl text-xs font-black transition-[transform,opacity,background-color] duration-150 cursor-pointer shadow-lg flex items-center justify-center gap-2 text-white active:scale-[0.97] ${
                 isLight
                   ? 'bg-[#003B2F] hover:bg-[#002e24] shadow-teal-900/20'
                   : 'bg-gradient-to-r from-teal-500 via-sky-500 to-indigo-600 hover:from-teal-400 hover:via-sky-400 hover:to-indigo-500 shadow-teal-500/20'
@@ -645,10 +673,11 @@ export const VoiceNoteRecorderModal: React.FC<VoiceNoteRecorderModalProps> = ({
               )}
             </button>
           </div>
-            </motion.div>
+            </div>
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

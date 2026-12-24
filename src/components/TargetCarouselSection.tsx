@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { motion, AnimatePresence, useReducedMotion, useScroll, useTransform, PanInfo } from 'motion/react';
+import { motion, AnimatePresence, useReducedMotion, useScroll, useSpring, useTransform, PanInfo } from 'motion/react';
 import { ArrowUpRight, Target } from 'lucide-react';
 import { NavTab, TargetGoalCategory, TargetItem } from '../types';
 import {
@@ -246,7 +246,8 @@ export const TargetCarouselSection: React.FC<TargetCarouselSectionProps> = ({
     target: sectionRef,
     offset: ['start end', 'end start'],
   });
-  const artworkParallaxY = useTransform(scrollYProgress, [0, 1], [-12, 12]);
+  const smoothScrollProgress = useSpring(scrollYProgress, { stiffness: 150, damping: 28, mass: 0.4 });
+  const artworkParallaxY = useTransform(smoothScrollProgress, [0, 1], [-16, 16]);
 
   const totalSlides = normalizedTargets.length;
   const safeIndex = totalSlides > 0 ? Math.min(activeIndex, totalSlides - 1) : 0;

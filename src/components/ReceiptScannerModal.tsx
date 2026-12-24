@@ -1,5 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useBodyScrollLock } from '../utils/scrollLock';
+import { useKeyboardInset } from '../utils/useKeyboardInset';
 import {
   Camera,
   Upload,
@@ -97,14 +100,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
   onSaveTransaction,
   currencySymbol = 'Rp',
   theme = 'dark',
-  sharedLayoutPrefix,
 }) => {
   const isLight = theme === 'light';
   const prefersReducedMotion = useReducedMotion();
-  const enableSharedLayout = Boolean(sharedLayoutPrefix && !prefersReducedMotion);
-  const sharedSpring = prefersReducedMotion
-    ? { duration: 0 }
-    : { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.82 };
+  useBodyScrollLock(isOpen);
+  const { keyboardInset, viewportHeight, isKeyboardOpen } = useKeyboardInset(isOpen);
 
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState<boolean>(false);
@@ -123,14 +123,45 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestIdRef = useRef(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const scanTimeoutRef = useRef<number | null>(null);
 
   // Hidden file inputs
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const abortPendingScan = () => {
+    if (scanTimeoutRef.current !== null) {
+      window.clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+    if (scanAbortRef.current) {
+      scanAbortRef.current.abort();
+      scanAbortRef.current = null;
+    }
+  };
+
+  // Cleanup everything on unmount
+  useEffect(() => {
+    return () => {
+      cameraRequestIdRef.current += 1;
+      abortPendingScan();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+    };
+  }, []);
+
   // Reset state when modal opens/closes
   useEffect(() => {
     if (!isOpen) {
+      cameraRequestIdRef.current += 1;
+      abortPendingScan();
       stopCamera();
       setImagePreview(null);
       setIsScanning(false);
@@ -154,6 +185,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
   // Handle stop camera
   const stopCamera = () => {
+    cameraRequestIdRef.current += 1;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -172,6 +204,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
       return;
     }
 
+    const requestId = ++cameraRequestIdRef.current;
     setCameraPermissionStatus('requesting');
     setCameraError(null);
 
@@ -194,10 +227,16 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
         }
       }
 
+      if (cameraRequestIdRef.current !== requestId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       streamRef.current = stream;
       setCameraPermissionStatus('granted');
       setIsCameraActive(true);
     } catch (err: any) {
+      if (cameraRequestIdRef.current !== requestId) return;
       console.warn('[ReceiptScanner] Gagal memperoleh izin kamera:', err);
       const rawMsg = String(err?.message || '').toLowerCase();
       let msg = 'Akses kamera ditolak oleh perangkat atau peramban.';
@@ -255,12 +294,16 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
   // Send image to backend Gemini API
   const processReceiptImage = async (base64Url: string, detectedMimeType?: string) => {
+    abortPendingScan();
     setIsScanning(true);
     setScanError(null);
     setScannedResult(null);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 40000);
+    scanAbortRef.current = controller;
+    scanTimeoutRef.current = window.setTimeout(() => {
+      controller.abort();
+    }, 40000);
 
     try {
       const response = await fetch('/api/scan-receipt', {
@@ -308,6 +351,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
         setEditedDate(toISODateString(new Date()));
       }
     } catch (err: any) {
+      if (scanAbortRef.current !== controller) return;
       console.error('Receipt Scan Error:', err);
       if (err?.name === 'AbortError') {
         setScanError('Waktu pemindaian AI habis (timeout). Periksa koneksi internet Anda lalu klik Pindai Ulang.');
@@ -317,8 +361,14 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
         );
       }
     } finally {
-      window.clearTimeout(timeoutId);
-      setIsScanning(false);
+      if (scanAbortRef.current === controller) {
+        if (scanTimeoutRef.current !== null) {
+          window.clearTimeout(scanTimeoutRef.current);
+          scanTimeoutRef.current = null;
+        }
+        scanAbortRef.current = null;
+        setIsScanning(false);
+      }
     }
   };
 
@@ -369,16 +419,28 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
     onClose();
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
           key="receipt-scanner-backdrop"
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 overflow-y-auto will-change-[opacity]"
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0 } }
+              : { opacity: 0, transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] } }
+          }
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
+          onClick={() => {
+            abortPendingScan();
+            stopCamera();
+            onClose();
+          }}
+          style={isKeyboardOpen ? { paddingBottom: `${keyboardInset}px` } : undefined}
+          className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 overscroll-none transition-[padding-bottom] duration-150 ease-out will-change-[opacity]"
         >
           {/* Hidden file inputs */}
           <input
@@ -398,29 +460,21 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
           />
 
           <motion.div
-            layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-surface` : undefined}
-            initial={
-              enableSharedLayout || prefersReducedMotion
-                ? false
-                : { opacity: 0, scale: 0.975, y: 14 }
-            }
-            animate={{ opacity: 1, scale: 1, y: 0 }}
+            initial={prefersReducedMotion ? false : { y: '105%' }}
+            animate={{ y: 0 }}
             exit={
-              enableSharedLayout
-                ? { opacity: 0, transition: { duration: 0.14 } }
-                : prefersReducedMotion
+              prefersReducedMotion
                 ? { opacity: 0, transition: { duration: 0 } }
-                : { opacity: 0, scale: 0.985, y: 8, transition: { duration: 0.14, ease: 'easeIn' } }
+                : { y: '105%', transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] } }
             }
             transition={
-              enableSharedLayout
-                ? sharedSpring
-                : prefersReducedMotion
+              prefersReducedMotion
                 ? { duration: 0 }
-                : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+                : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
             }
+            style={isKeyboardOpen ? { maxHeight: `${Math.max(220, viewportHeight - 16)}px` } : undefined}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-xl max-h-[92vh] flex flex-col rounded-[28px] border overflow-hidden relative shadow-2xl will-change-[transform,opacity] ${
+            className={`w-full max-w-xl max-h-[88vh] max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[28px] border-t border-x sm:border overflow-hidden overscroll-contain relative shadow-2xl opacity-100 will-change-transform ${
               isLight
                 ? 'bg-white border-slate-200 text-slate-900'
                 : 'bg-[#0F172A] border-slate-800 text-white'
@@ -433,9 +487,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
               }`}
             >
               <div className="flex items-center gap-3 flex-1 min-w-0">
-                <motion.div
-                  layoutId={enableSharedLayout ? `${sharedLayoutPrefix}-icon` : undefined}
-                  transition={sharedSpring}
+                <div
                   className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 ${
                     isLight
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs'
@@ -443,7 +495,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                   }`}
                 >
                   <Camera className="w-5 h-5 stroke-[2.2]" />
-                </motion.div>
+                </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="text-base sm:text-lg font-black tracking-tight truncate">
@@ -662,7 +714,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
                 {/* Efek Garis Laser Pemindai AI */}
                 {isScanning && (
-                  <div className="absolute inset-0 bg-emerald-950/40 backdrop-blur-xs flex flex-col items-center justify-center p-4">
+                  <div className="absolute inset-0 bg-emerald-950/60 flex flex-col items-center justify-center p-4">
                     <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_15px_#10b981] animate-bounce" />
                     <div className="flex flex-col items-center gap-2 text-center p-4 rounded-2xl bg-black/75 border border-emerald-500/40 text-white shadow-2xl">
                       <Loader2 className="w-8 h-8 text-emerald-400 animate-spin" />
@@ -694,7 +746,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                     setScannedResult(null);
                     setScanError(null);
                   }}
-                  className={`px-3 py-1.5 rounded-xl border flex items-center gap-1.5 font-bold text-xs transition-all cursor-pointer shadow-xs disabled:opacity-50 ${
+                  className={`px-3 py-1.5 rounded-xl border flex items-center gap-1.5 font-bold text-xs transition-colors duration-150 cursor-pointer shadow-xs disabled:opacity-50 ${
                     isLight
                       ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                       : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
@@ -914,7 +966,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                 type="button"
                 disabled={isScanning || !editedAmount || parseFloat(editedAmount) <= 0}
                 onClick={handleSaveExpense}
-                className="w-full py-3.5 px-4 rounded-none font-mono font-bold uppercase tracking-wider text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full py-3.5 px-4 rounded-none font-mono font-bold uppercase tracking-wider text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-[transform,background-color] duration-150 cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
                 <span>CATAT KE PENGELUARAN SEKARANG</span>
@@ -925,6 +977,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

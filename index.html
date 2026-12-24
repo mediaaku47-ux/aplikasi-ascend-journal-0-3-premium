@@ -2,12 +2,13 @@
 <html lang="id" class="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script>
       (function() {
         try {
           var saved = localStorage.getItem('ascend_theme');
           var theme = (saved === 'dark') ? 'dark' : 'light';
+          var themeColor = theme === 'dark' ? '#0A111E' : '#02261C';
           if (theme === 'dark') {
             document.documentElement.classList.add('dark');
             document.documentElement.classList.remove('light');
@@ -15,6 +16,9 @@
             document.documentElement.classList.add('light');
             document.documentElement.classList.remove('dark');
           }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', themeColor);
+          window.__ascendInitialThemeColor = themeColor;
         } catch (e) {
           document.documentElement.classList.add('light');
         }
@@ -110,7 +114,7 @@
       ]
     }
     </script>
-    <meta name="theme-color" content="#0d0d12" />
+    <meta name="theme-color" id="theme-color-meta" content="#02261C" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -143,6 +147,11 @@
       html.light, html.light body {
         background-color: #ffffff;
         color: #0f172a;
+      }
+      @media (max-width: 767px) {
+        html, body {
+          overscroll-behavior-y: none;
+        }
       }
     </style>
   </head>

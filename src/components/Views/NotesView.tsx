@@ -49,6 +49,7 @@ interface NotesViewProps {
   userProfile: UserProfile;
   onSaveNote: (note: QuickNote) => void;
   onDeleteNote: (id: string) => void;
+  onSheetOpenChange?: (isOpen: boolean) => void;
   theme?: 'dark' | 'light';
 }
 
@@ -152,6 +153,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   notes,
   onSaveNote,
   onDeleteNote,
+  onSheetOpenChange,
   theme = 'dark',
 }) => {
   const isLight = theme === 'light';
@@ -251,6 +253,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
     window.addEventListener('keydown', handleEscReader);
     return () => window.removeEventListener('keydown', handleEscReader);
   }, [readingNoteId, isEditorPageOpen, isVoiceModalOpen, openMenuNoteId]);
+
+  useEffect(() => {
+    const isSheetActive = isEditorPageOpen || Boolean(readingNoteId);
+    onSheetOpenChange?.(isSheetActive);
+  }, [isEditorPageOpen, readingNoteId, onSheetOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onSheetOpenChange?.(false);
+    };
+  }, [onSheetOpenChange]);
 
   const REFLECTION_TEMPLATE = `✨ Catatan Syukur:
 - 
@@ -774,7 +787,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         <>
           <div
             id="note-blank-page-editor"
-            className="pb-28 md:pb-16 space-y-4"
+            className="pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-16 space-y-4"
           >
             {/* Bar Navigasi Atas Halaman Kosong */}
             <header
@@ -1274,7 +1287,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         /* HALAMAN BACA KERTAS PENUH (Ketika Kartu Catatan Diklik) */
         <div
           id="note-full-page-reader"
-          className="pb-28 md:pb-16 space-y-4"
+          className="pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-16 space-y-4"
         >
           {/* Bar Navigasi Atas Halaman Baca Penuh */}
           <header

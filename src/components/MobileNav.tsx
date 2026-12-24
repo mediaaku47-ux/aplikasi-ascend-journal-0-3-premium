@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { 
   Home,
@@ -36,6 +36,7 @@ interface MobileNavProps {
   onOpenAnnouncementsAdmin?: () => void;
   announcements?: AppAnnouncement[];
   notificationCount?: number;
+  hideBottomNav?: boolean;
   theme?: 'dark' | 'light';
 }
 
@@ -52,54 +53,13 @@ export const MobileNav: React.FC<MobileNavProps> = ({
   onOpenAnnouncementsAdmin,
   announcements = [],
   notificationCount = 0,
+  hideBottomNav = false,
   theme = 'dark',
 }) => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState<boolean>(false);
   const [isAddMenuOpen, setIsAddMenuOpen] = useState<boolean>(false);
-  const [isScrolling, setIsScrolling] = useState<boolean>(false);
-  const scrollStopTimerRef = useRef<number | null>(null);
-  const lastScrollYRef = useRef<number>(typeof window !== 'undefined' ? window.scrollY : 0);
   const prefersReducedMotion = useReducedMotion();
   const isLight = theme === 'light';
-
-  useEffect(() => {
-    const handleScroll = () => {
-      const currentY = window.scrollY;
-      const delta = Math.abs(currentY - lastScrollYRef.current);
-      lastScrollYRef.current = currentY;
-
-      if (delta < 2) return;
-
-      setIsScrolling(true);
-      if (scrollStopTimerRef.current !== null) {
-        window.clearTimeout(scrollStopTimerRef.current);
-      }
-      scrollStopTimerRef.current = window.setTimeout(() => {
-        setIsScrolling(false);
-        scrollStopTimerRef.current = null;
-      }, 200);
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-      if (scrollStopTimerRef.current !== null) {
-        window.clearTimeout(scrollStopTimerRef.current);
-        scrollStopTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    lastScrollYRef.current = window.scrollY;
-    setIsScrolling(false);
-    if (scrollStopTimerRef.current !== null) {
-      window.clearTimeout(scrollStopTimerRef.current);
-      scrollStopTimerRef.current = null;
-    }
-  }, [activeTab]);
-
-  const shouldHideOnScroll = isScrolling && !isAddMenuOpen && !isNotificationsOpen;
 
   const getPageTitle = (tab: NavTab) => {
     switch (tab) {
@@ -261,7 +221,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
       {/* Mobile Top App Bar (Hanya ditampilkan pada halaman sub-view selain dashboard) */}
       {activeTab !== 'dashboard' && (
         <header
-          className={`md:hidden relative overflow-hidden rounded-b-[24px] border-b flex items-center justify-between w-full px-3.5 h-14 sticky top-0 z-20 text-white transition-colors ${
+          className={`md:hidden sticky top-0 z-20 overflow-hidden rounded-b-[24px] border-b flex items-center justify-between w-full px-3.5 pt-[env(safe-area-inset-top,0px)] min-h-[calc(56px+env(safe-area-inset-top,0px))] text-white transition-colors ${
             isLight
               ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_10px_24px_-10px_rgba(3,45,34,0.45)]'
               : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_10px_24px_-10px_rgba(0,0,0,0.7)]'
@@ -294,7 +254,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
 
       {/* MENU POP-UP MELINGKAR (RADIAL ACTION MENU) */}
       <AnimatePresence>
-        {isAddMenuOpen && (
+        {!hideBottomNav && isAddMenuOpen && (
           <div className="fixed inset-0 z-45 md:hidden pointer-events-none select-none">
             {/* Backdrop Gelap GPU Ringan Tanpa Blur Berat */}
             <motion.div
@@ -306,8 +266,8 @@ export const MobileNav: React.FC<MobileNavProps> = ({
               className="absolute inset-0 bg-slate-950/70 pointer-events-auto cursor-pointer will-change-[opacity]"
             />
 
-            {/* Radial Menu Hub - Berpusat tepat di atas Floating Pill Navigation Bar */}
-            <div className="absolute bottom-[90px] left-1/2 -translate-x-1/2 pointer-events-none z-50">
+            {/* Radial Menu Hub - Berpusat tepat di atas tombol lingkaran Tambah */}
+            <div className="absolute bottom-[calc(96px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 pointer-events-none z-50">
               {/* Soft Radial Ambient Glow */}
               <motion.div
                 initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.55 }}
@@ -401,40 +361,93 @@ export const MobileNav: React.FC<MobileNavProps> = ({
         )}
       </AnimatePresence>
 
-      {/* FLOATING PILL NAVIGATION BAR (Kapsul Melayang dengan Pill Highlight) */}
-      <nav
-        aria-label="Navigasi Bawah Mobile"
-        className={`md:hidden fixed bottom-3 sm:bottom-4 inset-x-3 sm:inset-x-4 max-w-[440px] mx-auto select-none pointer-events-none ${
-          isAddMenuOpen ? 'z-50' : 'z-40'
-        }`}
-      >
-        <motion.div
-          initial={false}
-          animate={
-            prefersReducedMotion
-              ? { y: 0, opacity: shouldHideOnScroll ? 0 : 1 }
-              : { y: shouldHideOnScroll ? 96 : 0, opacity: shouldHideOnScroll ? 0 : 1 }
-          }
-          transition={
-            prefersReducedMotion
-              ? { duration: 0 }
-              : {
-                  duration: shouldHideOnScroll ? 0.2 : 0.26,
-                  ease: [0.22, 1, 0.36, 1],
-                }
-          }
-          className={`${
-            shouldHideOnScroll ? 'pointer-events-none' : 'pointer-events-auto'
-          } relative h-[64px] w-full rounded-full px-1.5 sm:px-2 flex items-center justify-between gap-0.5 sm:gap-1 border transition-colors duration-200 will-change-[transform,opacity] ${
+      {/* DOCKED BOTTOM NAVIGATION BAR (Full-Bleed Menempel Rata di Tepi Bawah Layar + Safe Area) */}
+      <AnimatePresence initial={false}>
+        {!hideBottomNav && (
+          <motion.nav
+            key="mobile-bottom-nav"
+            aria-label="Navigasi Bawah Mobile"
+            initial={prefersReducedMotion ? false : { y: '135%', opacity: 0.92 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { y: '145%', opacity: 0, transition: { duration: 0.22, ease: [0.32, 0, 0.67, 0] } }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+            }
+            className={`md:hidden fixed bottom-0 inset-x-0 w-full select-none pointer-events-none will-change-transform ${
+              isAddMenuOpen ? 'z-50' : 'z-40'
+            }`}
+          >
+        <div
+          className={`pointer-events-auto relative w-full min-h-[calc(62px+env(safe-area-inset-bottom,0px))] rounded-t-[16px] border-t px-2 sm:px-3 pt-2 pb-[calc(8px+env(safe-area-inset-bottom,0px))] flex items-end justify-between gap-1 sm:gap-1.5 text-white transition-colors duration-200 ${
             isLight
-              ? 'bg-gradient-to-b from-[#032D22] to-[#04382B] border-teal-400/30 shadow-[0_14px_34px_-8px_rgba(3,45,34,0.42),0_4px_12px_rgba(3,45,34,0.18)]'
-              : 'bg-gradient-to-b from-[#141A2E] to-[#0E141E] border-[#263449] shadow-[0_14px_36px_-8px_rgba(0,0,0,0.78),0_2px_12px_rgba(17,24,39,0.55)]'
+              ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 shadow-[0_-10px_26px_-10px_rgba(3,45,34,0.48)]'
+              : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_-10px_26px_-10px_rgba(0,0,0,0.72)]'
           }`}
         >
+          {/* Perpanjangan warna bawah untuk menutup celah sub-piksel / gesture bar HP */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-x-0 -bottom-4 h-4 ${
+              isLight ? 'bg-[#033427]' : 'bg-[#0F1B2E]'
+            }`}
+          />
           {navItems.map((item) => {
             const isActive = currentActiveId === item.id;
             const Icon = item.icon;
             const displayLabel = item.id === 'add' && isAddMenuOpen ? 'Tutup' : item.label;
+
+            if (item.id === 'add') {
+              return (
+                <div
+                  key={item.id}
+                  className="relative z-20 flex flex-col items-center justify-end w-[56px] h-[46px] shrink-0"
+                >
+                  <motion.button
+                    type="button"
+                    id="mobile-nav-add"
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.12, ease: [0.22, 1, 0.36, 1] }
+                    }
+                    onClick={() => handleItemClick('add')}
+                    aria-label={isAddMenuOpen ? 'Tutup Pilihan Tambah' : 'Tambah'}
+                    aria-expanded={isAddMenuOpen}
+                    className={`absolute bottom-[22px] inset-x-0 mx-auto w-[46px] h-[46px] rounded-full flex items-center justify-center cursor-pointer border focus-visible:outline-none focus-visible:ring-2 will-change-transform transition-[background-color,border-color,box-shadow] duration-150 ${
+                      isLight
+                        ? 'bg-gradient-to-br from-[#10B981] via-[#059669] to-[#034C39] border-emerald-200/55 focus-visible:ring-[#2DD4BF] shadow-[0_8px_20px_-4px_rgba(3,45,34,0.6),0_3px_8px_rgba(0,0,0,0.24)]'
+                        : 'bg-gradient-to-br from-[#0EA5E9] via-[#0D9488] to-[#0B4A52] border-cyan-200/45 focus-visible:ring-cyan-400 shadow-[0_8px_22px_-4px_rgba(0,0,0,0.78),0_3px_10px_rgba(45,212,191,0.3)]'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-[22px] h-[22px] text-white stroke-[2.6] will-change-transform transition-transform duration-150 ${
+                        isAddMenuOpen ? 'rotate-45' : 'rotate-0'
+                      }`}
+                    />
+                  </motion.button>
+                  <span
+                    className={`mt-1 text-[9.5px] sm:text-[10.5px] font-semibold leading-none tracking-tight whitespace-nowrap pb-0.5 ${
+                      isAddMenuOpen
+                        ? isLight
+                          ? 'text-[#5EEAD4]'
+                          : 'text-cyan-200'
+                        : isLight
+                        ? 'text-teal-100/85'
+                        : 'text-slate-300/90'
+                    }`}
+                  >
+                    {displayLabel}
+                  </span>
+                </div>
+              );
+            }
 
             return (
               <motion.button
@@ -450,23 +463,20 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                 }
                 onClick={() => handleItemClick(item.id)}
                 aria-label={
-                  item.id === 'add' && isAddMenuOpen
-                    ? 'Tutup Pilihan Tambah'
-                    : item.id === 'notifications' && hasNotificationDot
+                  item.id === 'notifications' && hasNotificationDot
                     ? `${item.label} (ada pemberitahuan)`
                     : item.label
                 }
-                aria-current={isActive && item.id !== 'add' ? 'page' : undefined}
-                aria-expanded={item.id === 'add' ? isAddMenuOpen : undefined}
-                className={`relative min-h-[46px] rounded-full flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative z-10 min-h-[46px] rounded-xl flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
                   isLight ? 'focus-visible:ring-[#2DD4BF]' : 'focus-visible:ring-cyan-400'
-                } transition-colors duration-200 group ${
+                } transition-[background-color,box-shadow,color] duration-200 group ${
                   isActive
                     ? 'shrink-0 px-3 sm:px-3.5 py-2.5'
                     : 'flex-1 min-w-0 px-1 py-1.5'
                 }`}
               >
-                {/* Kapsul Sorotan Aktif (Inner Pill Highlight) */}
+                {/* Sorotan Aktif dengan Bentuk Kotak Lonjong & Bayangan */}
                 {isActive && (
                   <motion.span
                     layoutId="mobile-nav-active-pill"
@@ -475,10 +485,10 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                         ? { duration: 0 }
                         : { type: 'spring', stiffness: 460, damping: 34 }
                     }
-                    className={`absolute inset-0 rounded-full border pointer-events-none ${
+                    className={`absolute inset-0 rounded-xl border pointer-events-none ${
                       isLight
-                        ? 'bg-[#2DD4BF]/18 border-[#2DD4BF]/35'
-                        : 'bg-cyan-400/18 border-cyan-400/35'
+                        ? 'bg-[#2DD4BF]/18 border-[#2DD4BF]/35 shadow-[0_6px_14px_-3px_rgba(0,0,0,0.42),0_2px_6px_rgba(45,212,191,0.22)]'
+                        : 'bg-cyan-400/18 border-cyan-400/35 shadow-[0_6px_14px_-3px_rgba(0,0,0,0.58),0_2px_6px_rgba(56,189,248,0.2)]'
                     }`}
                   />
                 )}
@@ -499,8 +509,6 @@ export const MobileNav: React.FC<MobileNavProps> = ({
                     <span className="relative flex items-center justify-center shrink-0">
                       <Icon
                         className={`w-[20px] h-[20px] stroke-[2.55] transition-transform duration-200 ${
-                          item.id === 'add' && isAddMenuOpen ? 'rotate-45' : ''
-                        } ${
                           isLight
                             ? 'text-[#5EEAD4] drop-shadow-[0_1px_6px_rgba(94,234,212,0.4)]'
                             : 'text-cyan-300 drop-shadow-[0_1px_8px_rgba(103,232,249,0.45)]'
@@ -561,8 +569,10 @@ export const MobileNav: React.FC<MobileNavProps> = ({
               </motion.button>
             );
           })}
-        </motion.div>
-      </nav>
+        </div>
+          </motion.nav>
+        )}
+      </AnimatePresence>
 
       {/* DRAWER / BOTTOM SHEET PEMBERITAHUAN & NOTIFIKASI MOBILE */}
       <AnimatePresence>

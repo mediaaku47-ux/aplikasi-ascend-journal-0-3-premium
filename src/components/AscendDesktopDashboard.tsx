@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import { motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react';
 import { 
   Calendar,
   Landmark, 
@@ -55,17 +55,24 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
   const isLight = theme === 'light';
   const prefersReducedMotion = useReducedMotion();
   const cardsRowRef = useRef<HTMLDivElement | null>(null);
-  const { scrollY } = useScroll();
-  const heroAmbientY = useTransform(scrollY, [0, 300], [0, -14]);
-  const heroGlowY = useTransform(scrollY, [0, 300], [0, 26]);
-  const heroIllusY = useTransform(scrollY, [0, 300], [0, 18]);
-  const heroIllusOpacity = useTransform(scrollY, [0, 300], [1, 0.88]);
+  const { scrollY, scrollYProgress: pageProgress } = useScroll();
+  const smoothScrollY = useSpring(scrollY, { stiffness: 150, damping: 28, mass: 0.4 });
+  const smoothPageProgress = useSpring(pageProgress, { stiffness: 160, damping: 30, mass: 0.35 });
+  const scrollProgressOpacity = useTransform(smoothScrollY, [0, 48], [0, 1]);
+
+  const heroAmbientY = useTransform(smoothScrollY, [0, 320], [0, -18]);
+  const heroTextY = useTransform(smoothScrollY, [0, 280], [0, -10]);
+  const heroGlowY = useTransform(smoothScrollY, [0, 320], [0, 30]);
+  const heroIllusY = useTransform(smoothScrollY, [0, 320], [0, 22]);
+  const heroIllusScale = useTransform(smoothScrollY, [0, 320], [1, 0.965]);
+  const heroIllusOpacity = useTransform(smoothScrollY, [0, 320], [1, 0.86]);
 
   const { scrollYProgress: cardsProgress } = useScroll({
     target: cardsRowRef,
     offset: ['start end', 'end start'],
   });
-  const cardGlowY = useTransform(cardsProgress, [0, 1], [-14, 16]);
+  const smoothCardsProgress = useSpring(cardsProgress, { stiffness: 150, damping: 28, mass: 0.4 });
+  const cardGlowY = useTransform(smoothCardsProgress, [0, 1], [-18, 20]);
 
   const shouldStagger = staggerEntrance && !prefersReducedMotion;
   const isDesktopViewport = useIsDesktopViewport();
@@ -151,6 +158,17 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
     <div className={`w-full min-h-[calc(100dvh-70px)] p-4 sm:p-5 lg:p-6 font-sans transition-colors ${
       isLight ? 'bg-[#EBF7F2] text-slate-900' : 'bg-[#090D16] text-white'
     }`}>
+      {!prefersReducedMotion && (
+        <motion.div
+          aria-hidden="true"
+          style={{ scaleX: smoothPageProgress, opacity: scrollProgressOpacity }}
+          className={`fixed top-0 inset-x-0 md:left-[250px] h-[2.5px] origin-left z-50 pointer-events-none will-change-[transform,opacity] ${
+            isLight
+              ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500'
+              : 'bg-gradient-to-r from-teal-400 via-cyan-300 to-emerald-400'
+          }`}
+        />
+      )}
       <div className="max-w-[1300px] mx-auto space-y-5">
 
         {/* 1. SEKSI UTAMA DASHBOARD LANGSUNG PADA HALAMAN (HERO VIEW TANPA DIBUNGKUS KARTU KOTAK SEMPIT) */}
@@ -173,7 +191,10 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
           </div>
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
             {/* Sisi Kiri: Sapaan, Tanggal, Nama Pengguna & Teks Motivasi */}
-            <div className="max-w-2xl">
+            <motion.div
+              style={prefersReducedMotion ? undefined : { y: heroTextY }}
+              className="max-w-2xl will-change-transform"
+            >
               {/* Sapaan Halo & Tanggal */}
               <div className="flex flex-wrap items-center gap-2.5 mb-2.5">
                 <span className={`text-xs sm:text-sm font-black tracking-widest uppercase ${
@@ -209,7 +230,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
               }`}>
                 Bangun kebiasaan positif dan capai tujuan hidupmu setiap hari dengan penuh kesadaran.
               </p>
-            </div>
+            </motion.div>
 
             {/* Sisi Kanan: Ilustrasi Manajemen Waktu & Produktivitas + Parallax Halus */}
             <div className="relative shrink-0 flex items-center justify-end select-none pointer-events-none max-w-[225px] sm:max-w-[265px] lg:max-w-[300px] self-center">
@@ -226,7 +247,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
                 </motion.div>
               )}
               <motion.div
-                style={prefersReducedMotion ? undefined : { y: heroIllusY, opacity: heroIllusOpacity }}
+                style={prefersReducedMotion ? undefined : { y: heroIllusY, scale: heroIllusScale, opacity: heroIllusOpacity }}
                 className="w-full flex items-center justify-end will-change-[transform,opacity]"
               >
                 <NexAlignHeroIllustration 
@@ -239,7 +260,14 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
         </div>
 
         {/* 2. DUA KARTU SEJAJAR BERSAMPINGAN: SALDO SISA DOMPET & RINGKASAN PEKANAN PRODUKTIVITAS */}
-        <div ref={cardsRowRef} className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <motion.div
+          ref={cardsRowRef}
+          initial={prefersReducedMotion ? false : { y: 14, opacity: 0.94 }}
+          whileInView={{ y: 0, opacity: 1 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+        >
 
           {/* KARTU A: SALDO SISA DOMPET */}
           <div className={`lg:col-span-6 rounded-[24px] p-6 sm:p-7 border relative overflow-hidden group flex flex-col justify-between transition-colors duration-200 ${
@@ -554,10 +582,16 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
             </div>
           </div>
 
-        </div>
+        </motion.div>
 
         {/* 3. CAROUSEL / SLIDER TARGET */}
-        <div className={shouldStagger ? 'dashboard-rise-item dashboard-rise-3' : undefined}>
+        <motion.div
+          initial={prefersReducedMotion ? false : { y: 16, opacity: 0.92 }}
+          whileInView={{ y: 0, opacity: 1 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+          className={shouldStagger ? 'dashboard-rise-item dashboard-rise-3' : undefined}
+        >
           <TargetCarouselSection
             targets={targets}
             currencySymbol={userProfile?.currencySymbol || 'Rp'}
@@ -565,7 +599,7 @@ export const AscendDesktopDashboard: React.FC<AscendDesktopDashboardProps> = ({
             onNavigateToTab={onNavigateToTab}
             enableSharedLayout={isDesktopViewport && !suppressTargetSharedLayout}
           />
-        </div>
+        </motion.div>
 
       </div>
     </div>

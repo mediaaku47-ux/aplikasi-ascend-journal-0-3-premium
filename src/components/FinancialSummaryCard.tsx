@@ -6,6 +6,7 @@ import { toISODateString, MONTH_NAMES_SHORT_ID } from '../utils/dateUtils';
 import { triggerConfetti } from '../utils/confetti';
 import { WalletIllustration } from './WalletIllustration';
 import { RollingCurrency } from './RollingNumber';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface FinancialSummaryCardProps {
   totalBalance: number;
@@ -193,259 +194,259 @@ export const FinancialSummaryCard: React.FC<FinancialSummaryCardProps> = ({
         </div>
       </div>
 
-      {/* Quick Add Transaction Modal with Anti-Overlap & Mobile-Safe Spacing */}
-      {showQuickTxModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-          <div className={`${
-            isLight
-              ? 'bg-white border-slate-200 text-slate-900 shadow-2xl'
-              : 'bg-[#121218]/95 border-white/15 text-white shadow-2xl backdrop-blur-3xl'
-          } rounded-3xl w-full max-w-lg p-5 sm:p-6 border relative my-auto max-h-[92vh] flex flex-col animate-in fade-in zoom-in-95 duration-150`}>
-            {/* Modal Header with Close Button */}
-            <div className={`flex justify-between items-center pb-3 mb-3 border-b ${isLight ? 'border-slate-200' : 'border-white/10'} shrink-0`}>
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
-                  txType === 'income' 
-                    ? (isLight ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30')
-                    : txType === 'expense' 
-                    ? (isLight ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-rose-500/20 text-rose-400 border-rose-500/30')
-                    : (isLight ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/30')
-                }`}>
-                  {txType === 'income' ? <ArrowDown className="w-4 h-4 stroke-[2.5]" /> : txType === 'expense' ? <ArrowUp className="w-4 h-4 stroke-[2.5]" /> : <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />}
-                </div>
-                <div className="min-w-0">
-                  <h4 className={`text-base sm:text-lg font-bold tracking-tight truncate ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                    Catat Transaksi Finansial
-                  </h4>
-                  <p className={`text-[11px] truncate ${isLight ? 'text-slate-600 font-medium' : 'text-white/50'}`}>
-                    {txType === 'income' ? 'Pemasukan kas operasional' : txType === 'expense' ? 'Pengeluaran kas operasional' : 'Penarikan dana tunai'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowQuickTxModal(false)}
-                className={`p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
-                  isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-white/40 hover:text-white hover:bg-white/10'
-                }`}
-                aria-label="Tutup form"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Quick Add Transaction Modal / Bottom Sheet */}
+      <BottomSheetModal
+        isOpen={showQuickTxModal}
+        onClose={() => setShowQuickTxModal(false)}
+        isLight={isLight}
+        id="quick-tx-modal"
+        ariaLabelledBy="quick-tx-modal-title"
+      >
+        {/* Pinned Header */}
+        <div className={`flex justify-between items-start gap-2.5 px-4 sm:px-6 pt-2.5 sm:pt-5 pb-3 border-b ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'} shrink-0`}>
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border mt-0.5 ${
+                        txType === 'income'
+                          ? (isLight ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/35')
+                          : txType === 'expense'
+                          ? (isLight ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-rose-500/20 text-rose-400 border-rose-500/35')
+                          : (isLight ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/35')
+                      }`}>
+                        {txType === 'income' ? <ArrowDown className="w-4 h-4 stroke-[2.5]" /> : txType === 'expense' ? <ArrowUp className="w-4 h-4 stroke-[2.5]" /> : <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h4
+                          id="quick-tx-modal-title"
+                          className={`text-[15px] sm:text-lg font-bold tracking-tight leading-snug ${isLight ? 'text-slate-950' : 'text-white'}`}
+                        >
+                          Catat Transaksi Finansial
+                        </h4>
+                        <p className={`text-[11px] leading-snug mt-0.5 ${isLight ? 'text-slate-600 font-medium' : 'text-slate-400'}`}>
+                          {txType === 'income' ? 'Pemasukan kas operasional' : txType === 'expense' ? 'Pengeluaran kas operasional' : 'Penarikan dana tunai'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickTxModal(false)}
+                      className={`p-2 -mr-1 rounded-xl transition-colors cursor-pointer shrink-0 ${
+                        isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      }`}
+                      aria-label="Tutup form"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
 
-            {/* Scrollable Form Body */}
-            <form onSubmit={handleSubmitTx} className="space-y-4 overflow-y-auto pr-1 flex-1">
-              {/* Type toggle: 3 clear options with non-wrapping labels */}
-              <div className={`grid grid-cols-3 gap-1.5 p-1 rounded-2xl border ${isLight ? 'bg-slate-100 border-slate-200' : 'bg-white/5 border-white/10'}`}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTxType('income');
-                    setTxTitle('');
-                    setTxCategory('');
-                  }}
-                  className={`py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    txType === 'income'
-                      ? (isLight ? 'bg-emerald-600 text-white shadow-xs' : 'bg-emerald-500/30 border border-emerald-500/50 text-emerald-200 shadow-xs')
-                      : (isLight ? 'text-slate-600 hover:text-slate-950' : 'text-white/50 hover:text-white')
-                  }`}
-                >
-                  <ArrowDown className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-                  <span className="truncate">Pemasukan</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTxType('expense');
-                    setTxTitle('');
-                    setTxCategory('');
-                  }}
-                  className={`py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    txType === 'expense'
-                      ? (isLight ? 'bg-rose-600 text-white shadow-xs' : 'bg-rose-500/30 border border-rose-500/50 text-rose-200 shadow-xs')
-                      : (isLight ? 'text-slate-600 hover:text-slate-950' : 'text-white/50 hover:text-white')
-                  }`}
-                >
-                  <ArrowUp className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-                  <span className="truncate">Pengeluaran</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTxType('withdrawal');
-                    setTxTitle('');
-                    setTxCategory('');
-                  }}
-                  className={`py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    txType === 'withdrawal'
-                      ? (isLight ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-500/30 border border-amber-500/50 text-amber-200 shadow-xs')
-                      : (isLight ? 'text-slate-600 hover:text-slate-950' : 'text-white/50 hover:text-white')
-                  }`}
-                >
-                  <ArrowDownLeft className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-                  <span className="truncate">Penarikan</span>
-                </button>
-              </div>
-
-              {/* Title & Category Input */}
-              <div className="space-y-2">
-                <div className="flex justify-between items-center">
-                  <label className={`text-xs font-bold ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                    Keterangan Transaksi
-                  </label>
-                  <span className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-white/40'}`}>Wajib diisi</span>
-                </div>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  placeholder={
-                    txType === 'income'
-                      ? 'cth: Gaji bulanan, Freelance project'
-                      : txType === 'expense'
-                      ? 'cth: Makan siang, Kopi, Belanja dapur'
-                      : 'cth: Tarik tunai ATM, Belanja kebutuhan'
-                  }
-                  value={txTitle}
-                  onChange={(e) => setTxTitle(e.target.value)}
-                  className={`w-full text-sm p-3 rounded-xl outline-hidden transition-all font-semibold ${
-                    isLight
-                      ? 'bg-slate-50 border border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-500 focus:bg-white'
-                      : 'bg-white/5 border border-white/15 text-white placeholder-white/30 focus:border-teal-400 focus:bg-white/10'
-                  }`}
-                />
-              </div>
-
-              {/* Date input with Anti-Overlap Presets */}
-              <div className="space-y-1.5">
-                <label className={`block text-xs font-bold flex items-center justify-between ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  <span className="flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-teal-500 shrink-0" />
-                    <span>Tanggal Transaksi</span>
-                  </span>
-                  <span className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-white/40'}`}>Tgl & Waktu</span>
-                </label>
-
-                {/* Date Input Full-Width */}
-                <input
-                  type="date"
-                  required
-                  value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
-                  className={`w-full text-xs sm:text-sm p-2.5 rounded-xl outline-hidden transition-all font-mono font-bold ${
-                    isLight
-                      ? 'bg-slate-50 border border-slate-300 text-slate-950 focus:border-teal-500'
-                      : 'bg-white/5 border border-white/15 text-white focus:border-teal-400 focus:bg-white/10 [color-scheme:dark]'
-                  }`}
-                />
-
-                {/* Date Quick Preset Buttons (Non-squeezed row) */}
-                <div className="flex gap-1.5 pt-0.5">
+                  {/* Form with Scrollable Middle Body & Pinned Footer */}
+                  <form onSubmit={handleSubmitTx} className={`flex flex-col flex-1 min-h-0 overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+                    <div className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 overscroll-contain ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+                {/* Type toggle: 3 clear options readable on narrow phones */}
+                <div className={`grid grid-cols-3 gap-1 sm:gap-1.5 p-1 rounded-2xl border ${isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#131D31] border-slate-700/70'}`}>
                   <button
                     type="button"
-                    onClick={() => setTxDate(toISODateString(new Date()))}
-                    className={`flex-1 text-[11px] py-1.5 px-2 rounded-lg border font-bold text-center transition-all cursor-pointer ${
-                      txDate === toISODateString(new Date())
-                        ? (isLight ? 'bg-teal-100 border-teal-400 text-teal-900' : 'bg-teal-500/20 border-teal-500/50 text-teal-300')
-                        : (isLight ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200' : 'bg-white/5 border-white/10 text-white/60 hover:text-white')
+                    onClick={() => {
+                      setTxType('income');
+                      setTxTitle('');
+                      setTxCategory('');
+                    }}
+                    className={`min-h-[46px] sm:min-h-[40px] py-2 px-1 sm:px-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center rounded-xl transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 border ${
+                      txType === 'income'
+                        ? (isLight ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-xs')
+                        : (isLight ? 'border-transparent text-slate-600 hover:text-slate-950' : 'border-transparent text-slate-400 hover:text-white')
                     }`}
                   >
-                    Hari Ini
+                    <ArrowDown className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                    <span>Pemasukan</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      const y = new Date();
-                      y.setDate(y.getDate() - 1);
-                      setTxDate(toISODateString(y));
+                      setTxType('expense');
+                      setTxTitle('');
+                      setTxCategory('');
                     }}
-                    className={`flex-1 text-[11px] py-1.5 px-2 rounded-lg border font-bold text-center transition-all cursor-pointer ${
-                      (() => {
-                        const y = new Date();
-                        y.setDate(y.getDate() - 1);
-                        return txDate === toISODateString(y);
-                      })()
-                        ? (isLight ? 'bg-sky-100 border-sky-400 text-sky-900' : 'bg-sky-500/20 border-sky-500/50 text-sky-300')
-                        : (isLight ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200' : 'bg-white/5 border-white/10 text-white/60 hover:text-white')
+                    className={`min-h-[46px] sm:min-h-[40px] py-2 px-1 sm:px-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center rounded-xl transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 border ${
+                      txType === 'expense'
+                        ? (isLight ? 'bg-rose-600 border-rose-600 text-white shadow-xs' : 'bg-rose-500/20 border-rose-500/50 text-rose-300 shadow-xs')
+                        : (isLight ? 'border-transparent text-slate-600 hover:text-slate-950' : 'border-transparent text-slate-400 hover:text-white')
                     }`}
                   >
-                    Kemarin
+                    <ArrowUp className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                    <span>Pengeluaran</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      const y = new Date();
-                      y.setDate(y.getDate() - 2);
-                      setTxDate(toISODateString(y));
+                      setTxType('withdrawal');
+                      setTxTitle('');
+                      setTxCategory('');
                     }}
-                    className={`flex-1 text-[11px] py-1.5 px-2 rounded-lg border font-bold text-center transition-all cursor-pointer ${
-                      (() => {
-                        const y = new Date();
-                        y.setDate(y.getDate() - 2);
-                        return txDate === toISODateString(y);
-                      })()
-                        ? (isLight ? 'bg-purple-100 border-purple-400 text-purple-900' : 'bg-purple-500/20 border-purple-500/50 text-purple-300')
-                        : (isLight ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200' : 'bg-white/5 border-white/10 text-white/60 hover:text-white')
+                    className={`min-h-[46px] sm:min-h-[40px] py-2 px-1 sm:px-2 text-[10.5px] sm:text-xs font-bold leading-tight text-center rounded-xl transition-colors cursor-pointer flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 border ${
+                      txType === 'withdrawal'
+                        ? (isLight ? 'bg-amber-600 border-amber-600 text-white shadow-xs' : 'bg-amber-500/20 border-amber-500/50 text-amber-300 shadow-xs')
+                        : (isLight ? 'border-transparent text-slate-600 hover:text-slate-950' : 'border-transparent text-slate-400 hover:text-white')
                     }`}
                   >
-                    2 Hari Lalu
+                    <ArrowDownLeft className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
+                    <span>Penarikan</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Amount input & Quick Nominal Chips */}
-              <div className="space-y-1.5">
-                <label className={`block text-xs font-bold ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  Jumlah Nominal
-                </label>
-                <div className="relative">
-                  <span className={`absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-black font-mono ${isLight ? 'text-slate-600' : 'text-white/50'}`}>
-                    {currencySymbol}
-                  </span>
+                {/* Title Input */}
+                <div className="space-y-1.5">
+                  <div className="flex justify-between items-center gap-2">
+                    <label className={`text-xs font-bold ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                      Keterangan Transaksi
+                    </label>
+                    <span className={`text-[10px] shrink-0 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>Wajib diisi</span>
+                  </div>
                   <input
-                    type="number"
-                    step="any"
+                    type="text"
                     required
-                    min="1"
-                    placeholder="0"
-                    value={txAmount}
-                    onChange={(e) => setTxAmount(e.target.value)}
-                    className={`w-full text-base font-black font-mono pl-11 pr-4 py-3 rounded-xl outline-hidden transition-all ${
+                    placeholder={
+                      txType === 'income'
+                        ? 'cth: Gaji bulanan, Freelance project'
+                        : txType === 'expense'
+                        ? 'cth: Makan siang, Kopi, Belanja dapur'
+                        : 'cth: Tarik tunai ATM, Belanja kebutuhan'
+                    }
+                    value={txTitle}
+                    onChange={(e) => setTxTitle(e.target.value)}
+                    className={`w-full text-sm p-3 rounded-xl outline-hidden transition-colors font-semibold ${
                       isLight
-                        ? 'bg-slate-50 border border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-500 focus:bg-white'
-                        : 'bg-white/5 border border-white/15 text-white placeholder-white/30 focus:border-teal-400 focus:bg-white/10'
+                        ? 'bg-slate-50 border border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-600 focus:bg-white'
+                        : 'bg-[#131D31] border border-slate-700/80 text-white placeholder-slate-500 focus:border-teal-400 focus:bg-[#17233B]'
                     }`}
                   />
                 </div>
+
+                {/* Date input with Presets */}
+                <div className="space-y-1.5">
+                  <label className={`text-xs font-bold flex items-center justify-between gap-2 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                    <span className="flex items-center gap-1.5">
+                      <Calendar className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-teal-700' : 'text-teal-400'}`} />
+                      <span>Tanggal Transaksi</span>
+                    </span>
+                    <span className={`text-[10px] font-mono shrink-0 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>Tgl &amp; Waktu</span>
+                  </label>
+
+                  <input
+                    type="date"
+                    required
+                    value={txDate}
+                    onChange={(e) => setTxDate(e.target.value)}
+                    className={`w-full text-xs sm:text-sm p-2.5 rounded-xl outline-hidden transition-colors font-mono font-bold ${
+                      isLight
+                        ? 'bg-slate-50 border border-slate-300 text-slate-950 focus:border-teal-600 focus:bg-white'
+                        : 'bg-[#131D31] border border-slate-700/80 text-white focus:border-teal-400 focus:bg-[#17233B] [color-scheme:dark]'
+                    }`}
+                  />
+
+                  <div className="flex gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTxDate(toISODateString(new Date()))}
+                      className={`flex-1 text-[11px] py-2 px-2 rounded-lg border font-bold text-center transition-colors cursor-pointer ${
+                        txDate === toISODateString(new Date())
+                          ? (isLight ? 'bg-teal-100 border-teal-400 text-teal-900' : 'bg-teal-500/20 border-teal-500/50 text-teal-300')
+                          : (isLight ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200' : 'bg-[#131D31] border-slate-700/70 text-slate-300 hover:text-white')
+                      }`}
+                    >
+                      Hari Ini
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const y = new Date();
+                        y.setDate(y.getDate() - 1);
+                        setTxDate(toISODateString(y));
+                      }}
+                      className={`flex-1 text-[11px] py-2 px-2 rounded-lg border font-bold text-center transition-colors cursor-pointer ${
+                        (() => {
+                          const y = new Date();
+                          y.setDate(y.getDate() - 1);
+                          return txDate === toISODateString(y);
+                        })()
+                          ? (isLight ? 'bg-sky-100 border-sky-400 text-sky-900' : 'bg-sky-500/20 border-sky-500/50 text-sky-300')
+                          : (isLight ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200' : 'bg-[#131D31] border-slate-700/70 text-slate-300 hover:text-white')
+                      }`}
+                    >
+                      Kemarin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const y = new Date();
+                        y.setDate(y.getDate() - 2);
+                        setTxDate(toISODateString(y));
+                      }}
+                      className={`flex-1 text-[11px] py-2 px-2 rounded-lg border font-bold text-center transition-colors cursor-pointer ${
+                        (() => {
+                          const y = new Date();
+                          y.setDate(y.getDate() - 2);
+                          return txDate === toISODateString(y);
+                        })()
+                          ? (isLight ? 'bg-purple-100 border-purple-400 text-purple-900' : 'bg-purple-500/20 border-purple-500/50 text-purple-300')
+                          : (isLight ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200' : 'bg-[#131D31] border-slate-700/70 text-slate-300 hover:text-white')
+                      }`}
+                    >
+                      2 Hari Lalu
+                    </button>
+                  </div>
+                </div>
+
+                {/* Amount input */}
+                <div className="space-y-1.5">
+                  <label className={`block text-xs font-bold ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                    Jumlah Nominal
+                  </label>
+                  <div className="relative">
+                    <span className={`absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-black font-mono ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                      {currencySymbol}
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      min="1"
+                      placeholder="0"
+                      value={txAmount}
+                      onChange={(e) => setTxAmount(e.target.value)}
+                      className={`w-full text-base font-black font-mono pl-11 pr-4 py-3 rounded-xl outline-hidden transition-colors ${
+                        isLight
+                          ? 'bg-slate-50 border border-slate-300 text-slate-950 placeholder-slate-400 focus:border-teal-600 focus:bg-white'
+                          : 'bg-[#131D31] border border-slate-700/80 text-white placeholder-slate-500 focus:border-teal-400 focus:bg-[#17233B]'
+                      }`}
+                    />
+                  </div>
+                </div>
               </div>
 
-              {/* Action Buttons */}
-              <div className={`flex gap-2.5 pt-3 border-t ${isLight ? 'border-slate-200' : 'border-white/10'} shrink-0`}>
+              {/* Pinned Footer with Safe Area Bottom Padding */}
+              <div className={`shrink-0 flex gap-2.5 px-4 sm:px-6 pt-3 pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
                 <button
                   type="button"
                   onClick={() => setShowQuickTxModal(false)}
                   className={`flex-1 py-3 px-4 text-xs font-bold rounded-xl transition-colors cursor-pointer text-center ${
                     isLight
                       ? 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700'
-                      : 'text-white/60 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10'
+                      : 'text-slate-300 hover:text-white bg-[#131D31] hover:bg-[#1A2640] border border-slate-700/80'
                   }`}
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className={`flex-1 py-3 px-5 text-xs font-black text-white ${
+                  className={`flex-1 py-3 px-4 text-xs font-black text-white rounded-xl shadow-md transition-[background-color,transform] duration-150 cursor-pointer text-center whitespace-nowrap ${
                     isLight ? 'bg-[#003B2F] hover:bg-[#002e24]' : 'bg-teal-600 hover:bg-teal-500'
-                  } active:scale-95 rounded-xl shadow-md transition-all cursor-pointer text-center`}
+                  } ${!prefersReducedMotion ? 'active:scale-[0.98]' : ''}`}
                 >
                   Simpan Transaksi
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+        </form>
+      </BottomSheetModal>
     </div>
   );
 };

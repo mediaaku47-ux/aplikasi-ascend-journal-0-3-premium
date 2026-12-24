@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { ReceiptScannerModal } from '../ReceiptScannerModal';
 import { UnifiedPageHeader } from '../HeaderCurveOverlay';
+import { BottomSheetModal } from '../BottomSheetModal';
 import { formatCurrency } from '../../utils/formatters';
 import { RollingCurrency, RollingNumber } from '../RollingNumber';
 import {
@@ -1396,328 +1397,331 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       {/* ========================================================================= */}
       {/* MODAL TRANSAKSI TABUNGAN (ISI / TARIK TUNAI)                               */}
       {/* ========================================================================= */}
-      {isSavingsModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-          <div
-            id="modal-transaksi-tabungan"
-            className={`rounded-3xl shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col p-5 sm:p-6 border relative animate-in fade-in zoom-in-95 duration-150 my-auto ${
-              isLight
-                ? 'bg-white text-slate-950 border-slate-300 shadow-2xl'
-                : 'bg-[#121218]/95 backdrop-blur-3xl border-white/15 text-white'
+      <BottomSheetModal
+        isOpen={isSavingsModalOpen}
+        onClose={() => setIsSavingsModalOpen(false)}
+        isLight={isLight}
+        id="modal-transaksi-tabungan"
+        ariaLabelledBy="savings-tx-modal-title"
+      >
+        {/* Pinned Header */}
+        <div className={`flex justify-between items-start gap-2.5 px-4 sm:px-6 pt-2.5 sm:pt-5 pb-3 border-b shrink-0 ${
+          isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'
+        }`}>
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div
+              className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 border mt-0.5 ${
+                savingsModalMode === 'deposit'
+                  ? (isLight ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/35')
+                  : (isLight ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/35')
+              }`}
+            >
+              {savingsModalMode === 'deposit' ? <PiggyBank className="w-5 h-5" /> : <ArrowDownLeft className="w-5 h-5" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3
+                id="savings-tx-modal-title"
+                className={`text-[15px] sm:text-lg font-black tracking-tight leading-snug ${isLight ? 'text-slate-950' : 'text-white'}`}
+              >
+                {savingsModalMode === 'deposit' ? 'Isi / Tambah Tabungan' : 'Tarik Tunai Tabungan'}
+              </h3>
+              <p className={`text-[11px] sm:text-xs leading-snug mt-0.5 font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                {savingsModalMode === 'deposit'
+                  ? 'Setor dana ke tabungan simpanan'
+                  : 'Cairkan uang tunai dari tabungan simpanan'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsSavingsModalOpen(false)}
+            aria-label="Tutup modal"
+            className={`p-2 -mr-1 rounded-xl transition-colors cursor-pointer shrink-0 ${
+              isLight ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100' : 'text-slate-400 hover:text-white hover:bg-slate-800'
             }`}
           >
-            {/* Header Modal */}
-            <div className={`flex justify-between items-center pb-3 sm:pb-4 border-b shrink-0 ${
-              isLight ? 'border-slate-200' : 'border-white/10'
-            }`}>
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 border ${
-                    savingsModalMode === 'deposit'
-                      ? (isLight ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30')
-                      : (isLight ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-400 border-amber-500/30')
-                  }`}
-                >
-                  {savingsModalMode === 'deposit' ? <PiggyBank className="w-5 h-5" /> : <ArrowDownLeft className="w-5 h-5" />}
-                </div>
-                <div className="min-w-0">
-                  <h3 className={`text-base sm:text-lg font-black tracking-tight truncate ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                    {savingsModalMode === 'deposit' ? 'Isi / Tambah Tabungan' : 'Tarik Tunai Tabungan'}
-                  </h3>
-                  <p className={`text-[11px] sm:text-xs truncate font-medium ${isLight ? 'text-slate-600' : 'text-white/50'}`}>
-                    {savingsModalMode === 'deposit'
-                      ? 'Setor dana ke tabungan simpanan'
-                      : 'Cairkan uang tunai dari tabungan simpanan'}
-                  </p>
-                </div>
-              </div>
+            <X className="w-5 h-5" />
+          </button>
+        </div>
 
-              <button
-                onClick={() => setIsSavingsModalOpen(false)}
-                className={`p-1.5 rounded-xl transition-colors cursor-pointer shrink-0 ml-2 ${
-                  isLight ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100' : 'text-white/40 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Mode Indicator inside modal */}
-            <div className={`p-1.5 border rounded-2xl my-3 sm:my-4 shrink-0 ${
-              isLight ? 'bg-slate-100 border-slate-300' : 'bg-white/5 border-white/10'
+        {/* Form with scrollable middle body & pinned footer */}
+        <form onSubmit={handleSubmitSavingsTx} className={`flex flex-col flex-1 min-h-0 overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+          <div className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 overscroll-contain ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+            {/* Mode Indicator */}
+            <div className={`p-1.5 border rounded-2xl ${
+              isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#131D31] border-slate-700/70'
             }`}>
-              <button
-                type="button"
-                className={`w-full py-2 px-2 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-center text-white shadow-md ${
+              <div
+                className={`w-full py-2 px-2 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center text-white shadow-sm ${
                   savingsModalMode === 'deposit'
-                    ? 'bg-emerald-600 shadow-emerald-700/20'
-                    : 'bg-amber-600 shadow-amber-700/20'
+                    ? 'bg-emerald-600'
+                    : 'bg-amber-600'
                 }`}
               >
                 {savingsModalMode === 'deposit' ? (
                   <>
                     <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">+ Isi Tabungan</span>
+                    <span>Isi Tabungan</span>
                   </>
                 ) : (
                   <>
                     <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">- Tarik Tunai</span>
+                    <span>Tarik Tunai</span>
                   </>
                 )}
-              </button>
+              </div>
             </div>
 
-            {/* Form with scrollable body */}
-            <form onSubmit={handleSubmitSavingsTx} className="space-y-4 overflow-y-auto pr-1 flex-1">
-              {/* Keterangan */}
-              <div>
-                <label className={`block text-xs font-bold mb-1.5 ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  {savingsModalMode === 'deposit' ? 'Tujuan / Keterangan Tabungan' : 'Keperluan Tarik Tunai'}
-                </label>
+            {/* Keterangan */}
+            <div>
+              <label className={`block text-xs font-bold mb-1.5 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                {savingsModalMode === 'deposit' ? 'Tujuan / Keterangan Tabungan' : 'Keperluan Tarik Tunai'}
+              </label>
+              <input
+                type="text"
+                required
+                placeholder={
+                  savingsModalMode === 'deposit'
+                    ? 'cth: Tabungan Darurat, Beli Rumah, Investasi'
+                    : 'cth: Tarik tunai ATM, Kebutuhan mendesak'
+                }
+                value={savingsTitle}
+                onChange={(e) => setSavingsTitle(e.target.value)}
+                className={`w-full text-sm p-3 border rounded-xl outline-hidden transition-colors font-medium ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-emerald-600 focus:bg-white'
+                    : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-500 focus:border-emerald-400 focus:bg-[#17233B]'
+                }`}
+              />
+            </div>
+
+            {/* Nominal Input */}
+            <div>
+              <label className={`block text-xs font-bold mb-1.5 flex flex-wrap justify-between items-center gap-1 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                <span>Jumlah Nominal ({userProfile.currencySymbol})</span>
+                {savingsModalMode === 'withdrawal' && (
+                  <span className={`text-[11px] font-mono font-bold ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
+                    Maksimal: {formatCurrency(savingsBalance, userProfile.currencySymbol)}
+                  </span>
+                )}
+              </label>
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black font-mono pointer-events-none select-none ${
+                    isLight ? 'text-slate-600' : 'text-slate-400'
+                  }`}
+                >
+                  {userProfile.currencySymbol}
+                </span>
                 <input
+                  ref={savingsAmountInputRef}
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
                   required
-                  autoFocus
-                  placeholder={
-                    savingsModalMode === 'deposit'
-                      ? 'cth: Tabungan Darurat, Beli Rumah, Investasi'
-                      : 'cth: Tarik tunai ATM, Kebutuhan mendesak'
-                  }
-                  value={savingsTitle}
-                  onChange={(e) => setSavingsTitle(e.target.value)}
-                  className={`w-full text-sm p-3 border rounded-xl outline-hidden transition-all font-medium ${
+                  placeholder="0"
+                  value={formatIdrDigits(savingsAmount)}
+                  onChange={handleSavingsAmountChange}
+                  onKeyDown={handleSavingsAmountKeyDown}
+                  className={`w-full text-base font-black font-mono pl-11 pr-3 py-3 border rounded-xl outline-hidden transition-colors tabular-nums ${
                     isLight
                       ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-emerald-600 focus:bg-white'
-                      : 'bg-white/5 border-white/15 text-white placeholder-white/30 focus:border-emerald-400 focus:bg-white/10'
+                      : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-500 focus:border-emerald-400 focus:bg-[#17233B]'
                   }`}
                 />
               </div>
 
-              {/* Nominal Input */}
-              <div>
-                <label className={`block text-xs font-bold mb-1.5 flex justify-between items-center ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  <span>Jumlah Nominal ({userProfile.currencySymbol})</span>
-                  {savingsModalMode === 'withdrawal' && (
-                    <span className={`text-[11px] font-mono font-bold ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
-                      Maksimal: {formatCurrency(savingsBalance, userProfile.currencySymbol)}
-                    </span>
-                  )}
-                </label>
-                <div className="relative">
-                  <span
-                    aria-hidden="true"
-                    className={`absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black font-mono pointer-events-none select-none ${
-                      isLight ? 'text-slate-600' : 'text-white/60'
-                    }`}
-                  >
-                    {userProfile.currencySymbol}
-                  </span>
-                  <input
-                    ref={savingsAmountInputRef}
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    required
-                    placeholder="0"
-                    value={formatIdrDigits(savingsAmount)}
-                    onChange={handleSavingsAmountChange}
-                    onKeyDown={handleSavingsAmountKeyDown}
-                    className={`w-full text-base font-black font-mono pl-11 pr-3 py-3 border rounded-xl outline-hidden transition-colors tabular-nums ${
-                      isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-emerald-600 focus:bg-white'
-                        : 'bg-white/5 border-white/15 text-white placeholder-white/30 focus:border-emerald-400 focus:bg-white/10'
-                    }`}
-                  />
-                </div>
+              {savingsModalMode === 'withdrawal' &&
+                parseFloat(savingsAmount) > savingsBalance && (
+                  <p className={`text-[11px] mt-1.5 flex items-center gap-1 font-bold ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Nominal melebihi saldo tabungan ({formatCurrency(savingsBalance, userProfile.currencySymbol)}). Saldo akan jadi Rp 0.</span>
+                  </p>
+                )}
+            </div>
 
-                {/* Warning if withdrawal exceeds savings balance */}
-                {savingsModalMode === 'withdrawal' &&
-                  parseFloat(savingsAmount) > savingsBalance && (
-                    <p className={`text-[11px] mt-1.5 flex items-center gap-1 font-bold ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>Nominal melebihi saldo tabungan ({formatCurrency(savingsBalance, userProfile.currencySymbol)}). Saldo akan jadi Rp 0.</span>
-                    </p>
-                  )}
-              </div>
-
-              {/* Tanggal Transaksi */}
-              <div>
-                <label className={`block text-xs font-bold mb-1.5 flex items-center justify-between ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  <span>Tanggal Transaksi</span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setSavingsDate(toISODateString(new Date()))}
-                      className={`text-[10px] px-2 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
-                        isLight ? 'bg-slate-200 text-slate-800 hover:bg-slate-300' : 'bg-white/10 text-white/80 hover:bg-white/20'
-                      }`}
-                    >
-                      Hari Ini
-                    </button>
-                  </div>
-                </label>
-                <div className="relative">
-                  <Calendar className={`w-4 h-4 absolute left-3 top-3.5 pointer-events-none ${isLight ? 'text-slate-500' : 'text-white/40'}`} />
-                  <input
-                    type="date"
-                    required
-                    value={savingsDate}
-                    onChange={(e) => setSavingsDate(e.target.value)}
-                    className={`w-full text-sm pl-10 pr-3 py-2.5 border rounded-xl font-medium outline-hidden transition-all ${
-                      isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-emerald-600 [color-scheme:light]'
-                        : 'bg-white/5 border-white/15 text-white focus:border-emerald-400 [color-scheme:dark]'
-                    }`}
-                  />
-                </div>
-              </div>
-
-              {/* Buttons */}
-              <div className="flex gap-2.5 pt-2 shrink-0">
+            {/* Tanggal Transaksi */}
+            <div>
+              <label className={`block text-xs font-bold mb-1.5 flex items-center justify-between gap-2 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                <span>Tanggal Transaksi</span>
                 <button
                   type="button"
-                  onClick={() => setIsSavingsModalOpen(false)}
-                  className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                  onClick={() => setSavingsDate(toISODateString(new Date()))}
+                  className={`text-[10px] px-2 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
+                    isLight ? 'bg-slate-200 text-slate-800 hover:bg-slate-300' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  Hari Ini
+                </button>
+              </label>
+              <div className="relative">
+                <Calendar className={`w-4 h-4 absolute left-3 top-3.5 pointer-events-none ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
+                <input
+                  type="date"
+                  required
+                  value={savingsDate}
+                  onChange={(e) => setSavingsDate(e.target.value)}
+                  className={`w-full text-sm pl-10 pr-3 py-2.5 border rounded-xl font-medium outline-hidden transition-colors ${
                     isLight
-                      ? 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
-                      : 'border-white/15 bg-white/5 hover:bg-white/10 text-white/80'
+                      ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-emerald-600 focus:bg-white [color-scheme:light]'
+                      : 'bg-[#131D31] border-slate-700/80 text-white focus:border-emerald-400 focus:bg-[#17233B] [color-scheme:dark]'
                   }`}
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className={`flex-1 py-3 px-4 rounded-xl text-white text-xs font-bold shadow-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    savingsModalMode === 'deposit'
-                      ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-700/25'
-                      : 'bg-amber-600 hover:bg-amber-500 shadow-amber-700/25'
-                  }`}
-                >
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span className="truncate">
-                    {savingsModalMode === 'deposit' ? 'Simpan Setoran' : 'Konfirmasi Tarik'}
-                  </span>
-                </button>
+                />
               </div>
-            </form>
+            </div>
           </div>
-        </div>
-      )}
+
+          {/* Pinned Footer */}
+          <div className={`shrink-0 flex gap-2.5 px-4 sm:px-6 pt-3 pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
+            <button
+              type="button"
+              onClick={() => setIsSavingsModalOpen(false)}
+              className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                isLight
+                  ? 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
+                  : 'border-slate-700/80 bg-[#131D31] hover:bg-[#1A2640] text-slate-300 hover:text-white'
+              }`}
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className={`flex-1 py-3 px-4 rounded-xl text-white text-xs font-bold shadow-md transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                savingsModalMode === 'deposit'
+                  ? 'bg-emerald-600 hover:bg-emerald-500'
+                  : 'bg-amber-600 hover:bg-amber-500'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                {savingsModalMode === 'deposit' ? 'Simpan Setoran' : 'Konfirmasi Tarik'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </BottomSheetModal>
 
       {/* ========================================================================= */}
       {/* MODAL KALIBRASI SALDO TABUNGAN AWAL                                       */}
       {/* ========================================================================= */}
-      {isCalibrateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-          <div className={`rounded-3xl shadow-2xl w-full max-w-sm max-h-[92vh] overflow-y-auto p-5 sm:p-6 border relative animate-in fade-in zoom-in-95 duration-150 my-auto ${
-            isLight
-              ? 'bg-white text-slate-950 border-slate-300 shadow-2xl'
-              : 'bg-[#121218]/95 backdrop-blur-3xl border-white/15 text-white'
-          }`}>
-            <div className={`flex justify-between items-center pb-3 border-b ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-              <h3 className={`text-base font-black flex items-center gap-2 ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                <SlidersHorizontal className={`w-4 h-4 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
-                Kalibrasi Saldo Tabungan
-              </h3>
-              <button
-                onClick={() => setIsCalibrateModalOpen(false)}
-                className={`p-1 rounded-lg cursor-pointer ${
-                  isLight ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100' : 'text-white/40 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCalibratedSavings} className="space-y-4 mt-4">
-              <p className={`text-xs font-medium ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
-                Atur saldo awal tabungan Anda.
-              </p>
-
-              <div>
-                <label className={`block text-xs font-bold mb-1 ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  Saldo Tabungan ({userProfile.currencySymbol})
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  required
-                  value={calibratedSavingsInput}
-                  onChange={(e) => setCalibratedSavingsInput(e.target.value)}
-                  className={`w-full text-base font-mono font-black p-3 border rounded-xl outline-hidden ${
-                    isLight
-                      ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-emerald-600'
-                      : 'bg-white/5 border-white/15 text-white focus:border-emerald-400'
-                  }`}
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCalibrateModalOpen(false)}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                    isLight
-                      ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-                      : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
-                  }`}
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer shadow-md"
-                >
-                  Simpan Saldo
-                </button>
-              </div>
-            </form>
-          </div>
+      <BottomSheetModal
+        isOpen={isCalibrateModalOpen}
+        onClose={() => setIsCalibrateModalOpen(false)}
+        isLight={isLight}
+        id="modal-kalibrasi-tabungan"
+        maxWidthClass="max-w-sm"
+      >
+        <div className={`flex justify-between items-center px-4 sm:px-6 pt-2.5 sm:pt-5 pb-3 border-b shrink-0 ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
+          <h3 className={`text-[15px] sm:text-base font-black flex items-center gap-2 ${isLight ? 'text-slate-950' : 'text-white'}`}>
+            <SlidersHorizontal className={`w-4 h-4 shrink-0 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`} />
+            <span>Kalibrasi Saldo Tabungan</span>
+          </h3>
+          <button
+            type="button"
+            onClick={() => setIsCalibrateModalOpen(false)}
+            aria-label="Tutup modal"
+            className={`p-1.5 rounded-xl cursor-pointer transition-colors ${
+              isLight ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-      )}
+
+        <form onSubmit={handleSaveCalibratedSavings} className={`flex flex-col flex-1 min-h-0 overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 overscroll-contain">
+            <p className={`text-xs font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              Atur saldo awal tabungan Anda.
+            </p>
+
+            <div>
+              <label className={`block text-xs font-bold mb-1.5 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                Saldo Tabungan ({userProfile.currencySymbol})
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                required
+                value={calibratedSavingsInput}
+                onChange={(e) => setCalibratedSavingsInput(e.target.value)}
+                className={`w-full text-base font-mono font-black p-3 border rounded-xl outline-hidden transition-colors ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-950 focus:border-emerald-600 focus:bg-white'
+                    : 'bg-[#131D31] border-slate-700/80 text-white focus:border-emerald-400 focus:bg-[#17233B]'
+                }`}
+              />
+            </div>
+          </div>
+
+          <div className={`shrink-0 flex gap-2.5 px-4 sm:px-6 pt-3 pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
+            <button
+              type="button"
+              onClick={() => setIsCalibrateModalOpen(false)}
+              className={`flex-1 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                isLight
+                  ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                  : 'border-slate-700/80 bg-[#131D31] text-slate-300 hover:text-white hover:bg-[#1A2640]'
+              }`}
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer shadow-md transition-colors"
+            >
+              Simpan Saldo
+            </button>
+          </div>
+        </form>
+      </BottomSheetModal>
 
       {/* ========================================================================= */}
       {/* MODAL PINDAH TABUNGAN KE SALDO BELANJA (KAS TERKINI)                     */}
       {/* ========================================================================= */}
-      {isTransferModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
-          <div className={`rounded-3xl shadow-2xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 sm:p-6 border relative animate-in fade-in zoom-in-95 duration-150 my-auto ${
-            isLight
-              ? 'bg-white text-slate-950 border-slate-300 shadow-2xl'
-              : 'bg-[#121218]/95 backdrop-blur-3xl border-white/15 text-white'
-          }`}>
-            <div className={`flex justify-between items-start pb-3 border-b ${isLight ? 'border-slate-200' : 'border-white/10'}`}>
-              <div className="flex items-center gap-2.5">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${
-                  isLight ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                }`}>
-                  <ArrowDownLeft className="w-5 h-5 stroke-[2.2]" />
-                </div>
-                <div>
-                  <h3 className={`text-base font-black tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}>
-                    Pindah ke Saldo Belanja
-                  </h3>
-                  <p className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-white/50'}`}>
-                    Cairkan tabungan ke saldo kas belanja aktif
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsTransferModalOpen(false)}
-                className={`p-1.5 rounded-xl cursor-pointer ${
-                  isLight ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100' : 'text-white/40 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+      <BottomSheetModal
+        isOpen={isTransferModalOpen}
+        onClose={() => setIsTransferModalOpen(false)}
+        isLight={isLight}
+        id="modal-pindah-tabungan"
+        maxWidthClass="max-w-md"
+      >
+        <div className={`flex justify-between items-start gap-2.5 px-4 sm:px-6 pt-2.5 sm:pt-5 pb-3 border-b shrink-0 ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 mt-0.5 ${
+              isLight ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+            }`}>
+              <ArrowDownLeft className="w-5 h-5 stroke-[2.2]" />
             </div>
+            <div className="min-w-0 flex-1">
+              <h3 className={`text-[15px] sm:text-base font-black tracking-tight leading-snug ${isLight ? 'text-slate-950' : 'text-white'}`}>
+                Pindah ke Saldo Belanja
+              </h3>
+              <p className={`text-[11px] leading-snug mt-0.5 font-medium ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                Cairkan tabungan ke saldo kas belanja aktif
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsTransferModalOpen(false)}
+            aria-label="Tutup modal"
+            className={`p-1.5 rounded-xl cursor-pointer shrink-0 transition-colors ${
+              isLight ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
 
+        <form onSubmit={handleTransferSavingsToCash} className={`flex flex-col flex-1 min-h-0 overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 overscroll-contain">
             {/* Info Saldo Tabungan vs Saldo Kas Saat Ini */}
-            <div className="grid grid-cols-2 gap-2 my-4">
+            <div className="grid grid-cols-2 gap-2">
               <div className={`p-3 rounded-xl border ${
-                isLight ? 'bg-emerald-50/70 border-emerald-200' : 'bg-emerald-500/10 border-emerald-500/25'
+                isLight ? 'bg-emerald-50/70 border-emerald-200' : 'bg-[#131D31] border-emerald-500/30'
               }`}>
                 <span className={`text-[10px] font-bold block uppercase tracking-wider ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
                   Tabungan Tersedia
@@ -1727,7 +1731,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </span>
               </div>
               <div className={`p-3 rounded-xl border ${
-                isLight ? 'bg-teal-50/70 border-teal-200' : 'bg-teal-500/10 border-teal-500/25'
+                isLight ? 'bg-teal-50/70 border-teal-200' : 'bg-[#131D31] border-teal-500/30'
               }`}>
                 <span className={`text-[10px] font-bold block uppercase tracking-wider ${isLight ? 'text-teal-800' : 'text-teal-400'}`}>
                   Saldo Kas Belanja
@@ -1738,173 +1742,161 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleTransferSavingsToCash} className="space-y-4">
-              {/* Nominal Input */}
-              <div>
-                <label className={`block text-xs font-bold mb-1.5 flex justify-between items-center ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  <span>Nominal yang Ingin Dipindah</span>
-                  <span className={`text-[11px] font-mono font-bold ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
-                    Maks: <RollingCurrency value={savingsBalance} currencySymbol={userProfile.currencySymbol} />
-                  </span>
-                </label>
-                <div className="relative">
-                  <span className={`absolute left-3 top-1/2 -translate-y-1/2 text-sm font-black font-mono ${isLight ? 'text-slate-500' : 'text-white/40'}`}>
-                    {userProfile.currencySymbol}
-                  </span>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    max={savingsBalance}
-                    step="any"
-                    placeholder="0"
-                    autoFocus
-                    value={transferAmount}
-                    onChange={(e) => setTransferAmount(e.target.value)}
-                    className={`w-full text-base font-black font-mono pl-12 pr-3 py-3 border rounded-xl outline-hidden transition-all ${
-                      isLight
-                        ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-emerald-600 focus:bg-white'
-                        : 'bg-white/5 border-white/15 text-white placeholder-white/30 focus:border-emerald-400 focus:bg-white/10'
-                    }`}
-                  />
-                </div>
-
-                {/* Quick percentage buttons */}
-                {savingsBalance > 0 && (
-                  <div className="grid grid-cols-4 gap-1.5 mt-2">
-                    {[0.25, 0.5, 0.75, 1].map((pct) => {
-                      const calculated = Math.round(savingsBalance * pct);
-                      return (
-                        <button
-                          key={pct}
-                          type="button"
-                          onClick={() => setTransferAmount(String(calculated))}
-                          className={`text-[10px] py-1.5 px-1 border rounded-lg font-mono font-bold text-center transition-all cursor-pointer ${
-                            isLight
-                              ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
-                              : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/70 hover:text-white'
-                          }`}
-                        >
-                          {pct === 1 ? 'Semua (100%)' : `${pct * 100}%`}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Catatan / Keterangan */}
-              <div>
-                <label className={`block text-xs font-bold mb-1.5 ${isLight ? 'text-slate-800' : 'text-white/70'}`}>
-                  Catatan / Keterangan
-                </label>
+            {/* Nominal Input */}
+            <div>
+              <label className={`block text-xs font-bold mb-1.5 flex flex-wrap justify-between items-center gap-1 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                <span>Nominal yang Ingin Dipindah</span>
+                <span className={`text-[11px] font-mono font-bold ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
+                  Maks: <RollingCurrency value={savingsBalance} currencySymbol={userProfile.currencySymbol} />
+                </span>
+              </label>
+              <div className="relative">
+                <span className={`absolute left-3 top-1/2 -translate-y-1/2 text-sm font-black font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  {userProfile.currencySymbol}
+                </span>
                 <input
-                  type="text"
-                  value={transferNote}
-                  onChange={(e) => setTransferNote(e.target.value)}
-                  placeholder="cth: Pindah Tabungan untuk Belanja Bulanan"
-                  className={`w-full text-sm p-3 border rounded-xl outline-hidden transition-all font-medium ${
+                  type="number"
+                  required
+                  min={1}
+                  max={savingsBalance}
+                  step="any"
+                  placeholder="0"
+                  value={transferAmount}
+                  onChange={(e) => setTransferAmount(e.target.value)}
+                  className={`w-full text-base font-black font-mono pl-12 pr-3 py-3 border rounded-xl outline-hidden transition-colors ${
                     isLight
                       ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-emerald-600 focus:bg-white'
-                      : 'bg-white/5 border-white/15 text-white placeholder-white/30 focus:border-emerald-400 focus:bg-white/10'
+                      : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-500 focus:border-emerald-400 focus:bg-[#17233B]'
                   }`}
                 />
               </div>
 
-              {/* Simulasi Saldo Setelah Transfer */}
-              {parseFloat(transferAmount) > 0 && (
-                <div className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                  isLight ? 'bg-slate-100 border-slate-200' : 'bg-white/5 border-white/10'
-                }`}>
-                  <div className="flex justify-between items-center">
-                    <span className={isLight ? 'text-slate-600' : 'text-white/60'}>Sisa Tabungan Nanti:</span>
-                    <span className="font-mono font-bold text-emerald-500">
-                      <RollingCurrency value={Math.max(0, savingsBalance - parseFloat(transferAmount))} currencySymbol={userProfile.currencySymbol} rollFromZeroOnMount={false} />
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className={isLight ? 'text-slate-600' : 'text-white/60'}>Saldo Belanja Baru:</span>
-                    <span className="font-mono font-bold text-teal-500 dark:text-teal-400">
-                      <RollingCurrency value={totalBalance + parseFloat(transferAmount)} currencySymbol={userProfile.currencySymbol} rollFromZeroOnMount={false} />
-                    </span>
-                  </div>
+              {savingsBalance > 0 && (
+                <div className="grid grid-cols-4 gap-1.5 mt-2">
+                  {[0.25, 0.5, 0.75, 1].map((pct) => {
+                    const calculated = Math.round(savingsBalance * pct);
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setTransferAmount(String(calculated))}
+                        className={`text-[10px] py-1.5 px-1 border rounded-lg font-mono font-bold text-center transition-colors cursor-pointer ${
+                          isLight
+                            ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                            : 'bg-[#131D31] hover:bg-[#1A2640] border-slate-700/80 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {pct === 1 ? '100%' : `${pct * 100}%`}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
+            </div>
 
-              {transferError && (
-                <p className="text-xs font-semibold text-rose-500">{transferError}</p>
-              )}
+            {/* Catatan / Keterangan */}
+            <div>
+              <label className={`block text-xs font-bold mb-1.5 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
+                Catatan / Keterangan
+              </label>
+              <input
+                type="text"
+                value={transferNote}
+                onChange={(e) => setTransferNote(e.target.value)}
+                placeholder="cth: Pindah Tabungan untuk Belanja Bulanan"
+                className={`w-full text-sm p-3 border rounded-xl outline-hidden transition-colors font-medium ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-300 text-slate-950 placeholder-slate-400 focus:border-emerald-600 focus:bg-white'
+                    : 'bg-[#131D31] border-slate-700/80 text-white placeholder-slate-500 focus:border-emerald-400 focus:bg-[#17233B]'
+                }`}
+              />
+            </div>
 
-              {/* Action Buttons */}
-              <div className="flex gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsTransferModalOpen(false)}
-                  className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                    isLight
-                      ? 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
-                      : 'border-white/15 bg-white/5 hover:bg-white/10 text-white/80'
-                  }`}
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={!transferAmount || parseFloat(transferAmount) <= 0 || parseFloat(transferAmount) > savingsBalance}
-                  className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-lg shadow-emerald-700/25 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Pindahkan Sekarang</span>
-                </button>
+            {/* Simulasi Saldo Setelah Transfer */}
+            {parseFloat(transferAmount) > 0 && (
+              <div className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                isLight ? 'bg-slate-100 border-slate-200' : 'bg-[#131D31] border-slate-700/70'
+              }`}>
+                <div className="flex justify-between items-center">
+                  <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Sisa Tabungan Nanti:</span>
+                  <span className="font-mono font-bold text-emerald-500">
+                    <RollingCurrency value={Math.max(0, savingsBalance - parseFloat(transferAmount))} currencySymbol={userProfile.currencySymbol} rollFromZeroOnMount={false} />
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className={isLight ? 'text-slate-600' : 'text-slate-400'}>Saldo Belanja Baru:</span>
+                  <span className={`font-mono font-bold ${isLight ? 'text-teal-700' : 'text-teal-400'}`}>
+                    <RollingCurrency value={totalBalance + parseFloat(transferAmount)} currencySymbol={userProfile.currencySymbol} rollFromZeroOnMount={false} />
+                  </span>
+                </div>
               </div>
-            </form>
+            )}
+
+            {transferError && (
+              <p className="text-xs font-semibold text-rose-500">{transferError}</p>
+            )}
           </div>
-        </div>
-      )}
+
+          {/* Pinned Footer */}
+          <div className={`shrink-0 flex gap-2.5 px-4 sm:px-6 pt-3 pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
+            <button
+              type="button"
+              onClick={() => setIsTransferModalOpen(false)}
+              className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                isLight
+                  ? 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
+                  : 'border-slate-700/80 bg-[#131D31] hover:bg-[#1A2640] text-slate-300 hover:text-white'
+              }`}
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={!transferAmount || parseFloat(transferAmount) <= 0 || parseFloat(transferAmount) > savingsBalance}
+              className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold shadow-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Pindahkan Sekarang</span>
+            </button>
+          </div>
+        </form>
+      </BottomSheetModal>
 
       {/* ========================================================================= */}
       {/* MODAL ISI / PINDAH DANA KE TARGET TABUNGAN                                */}
       {/* ========================================================================= */}
-      {isTargetFundModalOpen && selectedTargetForModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="target-fund-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsTargetFundModalOpen(false);
-          }}
-        >
-          <div
-            className={`rounded-3xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 sm:p-6 border relative animate-in fade-in zoom-in-95 duration-150 my-auto ${
-              isLight
-                ? 'bg-white text-slate-950 border-slate-300 shadow-2xl'
-                : 'bg-[#0F172A] border-slate-700 text-white'
-            }`}
-          >
+      <BottomSheetModal
+        isOpen={Boolean(isTargetFundModalOpen && selectedTargetForModal)}
+        onClose={() => setIsTargetFundModalOpen(false)}
+        isLight={isLight}
+        id="modal-dana-target"
+        ariaLabelledBy="target-fund-modal-title"
+      >
+        {selectedTargetForModal && (
+          <>
             <div
-              className={`flex justify-between items-start pb-3 border-b ${
-                isLight ? 'border-slate-200' : 'border-slate-800'
+              className={`flex justify-between items-start gap-2.5 px-4 sm:px-6 pt-2.5 sm:pt-5 pb-3 border-b shrink-0 ${
+                isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 mt-0.5 ${
                     isLight
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-teal-500/15 text-teal-300 border-teal-500/30'
+                      : 'bg-teal-500/15 text-teal-300 border-teal-500/35'
                   }`}
                 >
                   <Target className="w-5 h-5 stroke-[2.2]" />
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <h3
                     id="target-fund-modal-title"
-                    className={`text-base font-black tracking-tight ${isLight ? 'text-slate-950' : 'text-white'}`}
+                    className={`text-[15px] sm:text-base font-black tracking-tight leading-snug ${isLight ? 'text-slate-950' : 'text-white'}`}
                   >
                     Isi / Pindah Dana Target
                   </h3>
-                  <p className={`text-[11px] font-medium truncate ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                  <p className={`text-[11px] font-medium leading-snug mt-0.5 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                     Saldo terhubung langsung ke Target Tabungan
                   </p>
                 </div>
@@ -1913,7 +1905,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 type="button"
                 onClick={() => setIsTargetFundModalOpen(false)}
                 aria-label="Tutup modal"
-                className={`p-1.5 rounded-xl cursor-pointer ${
+                className={`p-1.5 rounded-xl cursor-pointer shrink-0 transition-colors ${
                   isLight
                     ? 'text-slate-500 hover:text-slate-950 hover:bg-slate-100'
                     : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -1923,7 +1915,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmitTargetFund} className="space-y-4 mt-4">
+            <form onSubmit={handleSubmitTargetFund} className={`flex flex-col flex-1 min-h-0 overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0F172A]'}`}>
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 overscroll-contain">
               {/* Pilih Target Tabungan */}
               <div className="space-y-1.5">
                 <label
@@ -2092,7 +2085,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     required
                     min={1}
                     step="any"
-                    autoFocus
                     placeholder="0"
                     value={targetFundAmount}
                     onChange={(e) => {
@@ -2268,21 +2260,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </p>
               )}
 
-              <div className="flex gap-2.5 pt-2">
+              </div>
+
+              {/* Pinned Footer */}
+              <div className={`shrink-0 flex gap-2.5 px-4 sm:px-6 pt-3 pb-[calc(14px+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t ${isLight ? 'bg-white border-slate-200' : 'bg-[#0F172A] border-slate-800'}`}>
                 <button
                   type="button"
                   onClick={() => setIsTargetFundModalOpen(false)}
                   className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
                     isLight
                       ? 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800'
-                      : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      : 'border-slate-700 bg-[#131D31] hover:bg-[#1A2640] text-slate-200'
                   }`}
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold shadow-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                  className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold shadow-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                     isLight
                       ? 'bg-[#003B2F] hover:bg-[#025040] text-white'
                       : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
@@ -2293,9 +2288,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </BottomSheetModal>
 
       {/* Modal Pindai Struk Belanja dengan AI Gemini OCR */}
       <ReceiptScannerModal

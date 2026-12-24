@@ -551,288 +551,460 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
             )}
           </div>
 
-          {/* List of Tasks for Selected Day (Full-width cards with large, accessible checkboxes) */}
-          <div className="space-y-2.5">
+          {/* Daftar Agenda Harian bergaya Timeline Vertikal */}
+          <div className="w-full" role="list" aria-label="Timeline agenda harian">
             {tasks.length === 0 ? (
-              <div className={`p-8 rounded-2xl border text-center text-xs font-semibold ${
-                isLight ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-white/[0.02] border-white/5 text-white/40'
-              }`}>
+              <div
+                className={`p-8 rounded-2xl border text-center text-xs font-semibold ${
+                  isLight
+                    ? 'bg-white border-slate-200 text-slate-600 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)]'
+                    : 'bg-[#0F172A] border-slate-700/60 text-slate-300/75 shadow-[0_4px_16px_-6px_rgba(0,0,0,0.4)]'
+                }`}
+              >
                 {searchQuery.trim() || filterType === 'flagged'
                   ? 'Tidak ada agenda yang cocok dengan pencarian atau filter ini.'
                   : 'Belum ada agenda bulan ini. Tekan tombol Tambah Agenda Baru di atas!'}
               </div>
             ) : (
-              tasks.map((task) => {
+              tasks.map((task, idx) => {
                 const locked = isDayLocked(task, selectedDay);
                 const pending = !locked && isDayPending(task.id, selectedDay);
                 const status = getEffectiveDayStatus(task, selectedDay);
                 const isDone = status === 'done';
                 const isMissed = status === 'missed';
+                const isPriorityPending = !isDone && !isMissed && Boolean(task.flagged);
                 const consistency = consistencyByTaskId[task.id] ?? 0;
                 const isMenuOpen = openMenuTaskId === task.id;
                 const isConfirmingDelete = confirmDeleteTaskId === task.id;
+                const isFirst = idx === 0;
+                const isLast = idx === tasks.length - 1;
+
+                const prevTaskDone =
+                  !isFirst && getEffectiveDayStatus(tasks[idx - 1], selectedDay) === 'done';
+                const topSegmentColor =
+                  prevTaskDone && isDone
+                    ? isLight
+                      ? 'bg-emerald-400/70'
+                      : 'bg-emerald-500/45'
+                    : isLight
+                    ? 'bg-slate-200'
+                    : 'bg-slate-700/80';
+                const bottomSegmentColor =
+                  isDone && !isLast && getEffectiveDayStatus(tasks[idx + 1], selectedDay) === 'done'
+                    ? isLight
+                      ? 'bg-emerald-400/70'
+                      : 'bg-emerald-500/45'
+                    : isLight
+                    ? 'bg-slate-200'
+                    : 'bg-slate-700/80';
+
+                const nodeClass = isDone
+                  ? isLight
+                    ? 'bg-emerald-500 border-emerald-500 text-white shadow-[0_2px_8px_-2px_rgba(16,185,129,0.55)]'
+                    : 'bg-emerald-500 border-emerald-400/80 text-slate-950 shadow-[0_0_10px_-2px_rgba(16,185,129,0.55)]'
+                  : isMissed
+                  ? isLight
+                    ? 'bg-rose-500 border-rose-500 text-white shadow-[0_2px_8px_-2px_rgba(244,63,94,0.5)]'
+                    : 'bg-rose-500 border-rose-400/80 text-white shadow-[0_0_10px_-2px_rgba(244,63,94,0.45)]'
+                  : isPriorityPending
+                  ? isLight
+                    ? 'bg-rose-50 border-rose-400 text-rose-600 shadow-[0_1px_4px_rgba(244,63,94,0.18)]'
+                    : 'bg-[#1D1A2B] border-rose-400/80 text-rose-300 shadow-[0_0_8px_-2px_rgba(244,63,94,0.35)]'
+                  : isLight
+                  ? 'bg-white border-slate-300 text-slate-400'
+                  : 'bg-[#0F172A] border-slate-500/70 text-slate-400';
+
+                const cardSurfaceClass = isDone
+                  ? isLight
+                    ? 'bg-emerald-50/75 border-emerald-300/80 shadow-[0_2px_10px_-4px_rgba(16,185,129,0.18)]'
+                    : 'bg-[#0C2122] border-emerald-500/40 shadow-[0_4px_16px_-6px_rgba(0,0,0,0.48)]'
+                  : isMissed
+                  ? isLight
+                    ? 'bg-rose-50/75 border-rose-300/80 shadow-[0_2px_10px_-4px_rgba(244,63,94,0.14)]'
+                    : 'bg-[#201424] border-rose-500/40 shadow-[0_4px_16px_-6px_rgba(0,0,0,0.48)]'
+                  : isPriorityPending
+                  ? isLight
+                    ? 'bg-white border-rose-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)]'
+                    : 'bg-[#111C31] border-rose-400/35 shadow-[0_4px_16px_-6px_rgba(0,0,0,0.45)]'
+                  : isLight
+                  ? 'bg-white border-slate-200/90 hover:border-teal-500/40 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.07)]'
+                  : 'bg-[#0F172A] border-slate-700/65 hover:border-slate-500/80 shadow-[0_4px_16px_-6px_rgba(0,0,0,0.42)]';
 
                 return (
                   <div
                     key={`daily-task-${task.id}`}
-                    className={`relative p-3.5 rounded-2xl border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 ${
-                      isMenuOpen ? 'z-30' : 'z-0'
-                    } ${
-                      isDone
-                        ? isLight 
-                          ? 'bg-emerald-50/90 border-emerald-300 shadow-sm'
-                          : 'bg-white/[0.06] border-emerald-500/40 shadow-sm shadow-emerald-500/10'
-                        : isMissed
-                        ? isLight
-                          ? 'bg-rose-50 border-rose-300'
-                          : 'bg-rose-500/10 border-rose-500/30'
-                        : isLight
-                        ? 'bg-slate-50 border-slate-200 hover:border-teal-500/40'
-                        : 'bg-white/[0.02] border-white/10 hover:border-white/20'
-                    }`}
+                    role="listitem"
+                    className={`relative flex items-stretch gap-2.5 sm:gap-3.5 ${
+                      isLast ? 'pb-0' : 'pb-2.5 sm:pb-3'
+                    } ${isMenuOpen ? 'z-30' : 'z-0'}`}
                   >
-                    {/* Left/Top: Task Title & Details */}
-                    <div className="min-w-0 w-full sm:flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-xs sm:text-sm font-bold leading-snug break-words ${
-                            isDone 
-                              ? isLight ? 'line-through text-slate-500' : 'line-through text-white/60'
-                              : isMissed 
-                              ? isLight ? 'line-through text-rose-700' : 'line-through text-rose-300/60'
-                              : isLight ? 'text-slate-900' : 'text-white'
-                          }`}
-                        >
-                          {task.title}
-                        </span>
-                        {locked && (
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1 shrink-0 ${
-                            isLight ? 'bg-slate-200/80 text-slate-700 border-slate-300' : 'bg-white/10 text-white/80 border-white/15'
-                          }`} title="Sudah tersimpan di database dan terkunci">
-                            <Lock className="w-2.5 h-2.5" />
-                            <span>Terkunci</span>
-                          </span>
-                        )}
-                        {pending && (
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1 shrink-0 ${
-                            isLight ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/35'
-                          }`}>
-                            <span>Belum disimpan</span>
-                          </span>
-                        )}
-                        {task.flagged && (
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1 shrink-0 ${
-                            isLight ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                          }`}>
-                            <Flag className="w-2.5 h-2.5 fill-rose-500 text-rose-500" />
-                            <span>Prioritas</span>
-                          </span>
-                        )}
-                        {task.category && (
-                          <span className={`text-[9.5px] px-1.5 py-0.5 rounded font-medium ${
-                            isLight ? 'bg-slate-200/70 text-slate-600' : 'bg-slate-800 text-slate-400'
-                          }`}>
-                            {task.category}
-                          </span>
-                        )}
-                      </div>
+                    {/* Rel & Node Penanda Status Timeline Vertikal */}
+                    <div
+                      aria-hidden="true"
+                      className="relative flex flex-col items-center w-[24px] sm:w-[28px] shrink-0 select-none"
+                    >
+                      {/* Garis penghubung segmen atas (terputus rapi sebelum node) */}
+                      <span
+                        className={`w-[2px] rounded-full transition-opacity duration-150 motion-reduce:transition-none ${
+                          isFirst ? 'opacity-0' : `opacity-100 ${topSegmentColor}`
+                        } h-[10px] sm:h-[18px]`}
+                      />
 
-                      <div className={`flex items-center gap-2 mt-1 text-[11px] font-semibold ${isLight ? 'text-slate-600' : 'text-white/40'}`}>
-                        <span className={isDone ? (isLight ? 'text-emerald-800 font-bold' : 'text-emerald-400 font-semibold') : isMissed ? (isLight ? 'text-rose-800 font-bold' : 'text-rose-400 font-medium') : ''}>
-                          {isDone
-                            ? locked ? 'Selesai • Tersimpan' : 'Selesai (klik Simpan di bawah)'
-                            : isMissed
-                            ? locked ? 'Melewati • Tersimpan' : 'Melewati (klik Simpan di bawah)'
-                            : 'Belum diisi'}
-                        </span>
-                        <span>•</span>
-                        <span className={isLight ? 'text-slate-600' : 'text-white/50'}>
-                          Konsistensi: <strong className={isLight ? 'text-slate-900 font-bold' : 'text-white/80'}>{consistency}%</strong>
-                        </span>
-                      </div>
+                      {/* Titik / Node status */}
+                      <span
+                        className={`relative z-10 w-[22px] h-[22px] sm:w-[24px] sm:h-[24px] rounded-full border-2 flex items-center justify-center shrink-0 my-[3px] transition-[transform,opacity] duration-150 motion-reduce:transition-none will-change-transform ${nodeClass}`}
+                      >
+                        {isDone ? (
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        ) : isMissed ? (
+                          <X className="w-3 h-3 stroke-[3]" />
+                        ) : isPriorityPending ? (
+                          <Flag className="w-2.5 h-2.5 fill-current stroke-[2.2]" />
+                        ) : (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isLight ? 'bg-slate-300' : 'bg-slate-500'
+                            }`}
+                          />
+                        )}
+                      </span>
+
+                      {/* Garis penghubung segmen bawah (berhenti rapi pada item terakhir) */}
+                      <span
+                        className={`flex-1 w-[2px] rounded-full transition-opacity duration-150 motion-reduce:transition-none ${
+                          isLast ? 'opacity-0' : `opacity-100 ${bottomSegmentColor}`
+                        }`}
+                      />
                     </div>
 
-                    {/* Right/Bottom on mobile: Kartu Kecil Selesai & Melewati + Aksi Prioritas & Hapus */}
-                    <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/60 dark:border-white/10 shrink-0">
-                      <div className="flex items-center gap-1.5 sm:gap-2">
-                        {/* Kartu Kecil: Selesai */}
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => handleCellClick(task.id, selectedDay)}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all flex items-center gap-1.5 ${
-                            locked
-                              ? isDone
-                                ? 'bg-emerald-600 border-emerald-500 text-white cursor-not-allowed opacity-90 shadow-xs'
-                                : 'opacity-35 cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400 dark:bg-white/5 dark:border-white/10 dark:text-white/30'
-                              : isDone
-                              ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-xs cursor-pointer active:scale-95 ring-2 ring-amber-400/70'
-                              : isLight
-                                ? 'bg-emerald-50 border-emerald-300/80 text-emerald-700 hover:bg-emerald-100 cursor-pointer active:scale-95'
-                                : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer active:scale-95'
-                          }`}
-                          title={locked ? 'Sudah tersimpan di database & terkunci' : 'Tandai Selesai (Melakukan)'}
-                        >
-                          {locked && isDone ? (
-                            <Lock className="w-3.5 h-3.5 stroke-[2.5]" />
-                          ) : (
-                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                          )}
-                          <span>Selesai</span>
-                        </button>
-
-                        {/* Kartu Kecil: Melewati */}
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => handleToggleMissed(task.id, selectedDay)}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold border transition-all flex items-center gap-1.5 ${
-                            locked
-                              ? isMissed
-                                ? 'bg-rose-600 border-rose-500 text-white cursor-not-allowed opacity-90 shadow-xs'
-                                : 'opacity-35 cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400 dark:bg-white/5 dark:border-white/10 dark:text-white/30'
-                              : isMissed
-                              ? 'bg-rose-500 border-rose-400 text-white shadow-xs cursor-pointer active:scale-95 ring-2 ring-amber-400/70'
-                              : isLight
-                                ? 'bg-rose-50 border-rose-300/80 text-rose-700 hover:bg-rose-100 cursor-pointer active:scale-95'
-                                : 'bg-rose-500/15 border-rose-500/35 text-rose-300 hover:bg-rose-500/25 cursor-pointer active:scale-95'
-                          }`}
-                          title={locked ? 'Sudah tersimpan di database & terkunci' : 'Tandai Melewati (Tidak Melakukan)'}
-                        >
-                          {locked && isMissed ? (
-                            <Lock className="w-3.5 h-3.5 stroke-[2.5]" />
-                          ) : (
-                            <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                          )}
-                          <span>Melewati</span>
-                        </button>
-                      </div>
-
-                      <div
-                        ref={isMenuOpen ? menuContainerRef : null}
-                        className="relative flex items-center gap-1"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleToggleFlag(task.id)}
-                          className={`p-2 rounded-xl transition-colors cursor-pointer ${
-                            task.flagged 
-                              ? 'text-rose-500' 
-                              : isLight ? 'text-slate-400 hover:text-rose-500 hover:bg-slate-100' : 'text-white/30 hover:text-rose-400 hover:bg-white/10'
-                          }`}
-                          title={task.flagged ? 'Hapus Prioritas' : 'Tandai Prioritas'}
-                        >
-                          <Flag className={`w-3.5 h-3.5 ${task.flagged ? 'fill-rose-500 text-rose-500' : ''}`} />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteTaskId(null);
-                            setOpenMenuTaskId((prev) => (prev === task.id ? null : task.id));
-                          }}
-                          aria-label={`Opsi untuk agenda ${task.title}`}
-                          aria-haspopup="menu"
-                          aria-expanded={isMenuOpen}
-                          title="Opsi Agenda (Edit & Hapus)"
-                          className={`p-2 rounded-xl transition-colors cursor-pointer ${
-                            isMenuOpen
-                              ? isLight
-                                ? 'bg-slate-200 text-slate-900'
-                                : 'bg-white/15 text-white'
-                              : isLight
-                                ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                                : 'text-white/50 hover:text-white hover:bg-white/10'
-                          }`}
-                        >
-                          <MoreVertical className="w-3.5 h-3.5" />
-                        </button>
-
-                        {isMenuOpen && (
-                          <div
-                            role="menu"
-                            aria-label={`Menu opsi ${task.title}`}
-                            className={`absolute right-0 top-full mt-1.5 w-48 rounded-2xl border p-1.5 shadow-xl z-40 ${
-                              isLight
-                                ? 'bg-white border-slate-200 text-slate-800'
-                                : 'bg-[#0F172A] border-slate-700 text-slate-100'
+                    {/* Kartu Konten Agenda Timeline */}
+                    <div
+                      className={`relative flex-1 min-w-0 p-3 sm:px-4 sm:py-3.5 rounded-2xl border transition-[border-color,background-color] duration-150 motion-reduce:transition-none flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3.5 ${cardSurfaceClass}`}
+                    >
+                      {/* Kiri/Atas: Judul, Badge & Ringkasan Konsistensi */}
+                      <div className="min-w-0 w-full sm:flex-1">
+                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                          <span
+                            className={`text-[13px] sm:text-sm font-bold leading-snug break-words ${
+                              isDone
+                                ? isLight
+                                  ? 'line-through text-slate-500'
+                                  : 'line-through text-slate-400'
+                                : isMissed
+                                ? isLight
+                                  ? 'line-through text-rose-700'
+                                  : 'line-through text-rose-300/75'
+                                : isLight
+                                ? 'text-slate-900'
+                                : 'text-slate-50'
                             }`}
                           >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setOpenMenuTaskId(null);
-                                setConfirmDeleteTaskId(null);
-                                openEditTaskModal(task);
-                              }}
-                              className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                            {task.title}
+                          </span>
+
+                          {task.flagged && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
                                 isLight
-                                  ? 'hover:bg-slate-100 text-slate-700'
-                                  : 'hover:bg-white/10 text-slate-200'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200/90'
+                                  : 'bg-rose-500/15 text-rose-300 border-rose-400/35'
                               }`}
                             >
-                              <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                              <span>Edit</span>
-                            </button>
+                              <Flag className="w-2.5 h-2.5 fill-current" />
+                              <span>Prioritas</span>
+                            </span>
+                          )}
 
-                            {!isConfirmingDelete ? (
+                          {task.category && (
+                            <span
+                              className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap ${
+                                isLight
+                                  ? 'bg-slate-100 text-slate-600'
+                                  : 'bg-slate-800/90 text-slate-300'
+                              }`}
+                            >
+                              {task.category}
+                            </span>
+                          )}
+
+                          {locked && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
+                                isLight
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300/90'
+                                  : 'bg-slate-800 text-slate-200 border-slate-600/80'
+                              }`}
+                              title="Sudah tersimpan di database dan terkunci"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>Terkunci</span>
+                            </span>
+                          )}
+
+                          {pending && (
+                            <span
+                              className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
+                                isLight
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                  : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+                              }`}
+                            >
+                              <span>Belum disimpan</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          className={`flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] font-semibold ${
+                            isLight ? 'text-slate-600' : 'text-slate-400'
+                          }`}
+                        >
+                          <span
+                            className={
+                              isDone
+                                ? isLight
+                                  ? 'text-emerald-700 font-bold'
+                                  : 'text-emerald-400 font-semibold'
+                                : isMissed
+                                ? isLight
+                                  ? 'text-rose-700 font-bold'
+                                  : 'text-rose-400 font-semibold'
+                                : ''
+                            }
+                          >
+                            {isDone
+                              ? locked
+                                ? 'Selesai · Tersimpan'
+                                : 'Selesai (klik Simpan)'
+                              : isMissed
+                              ? locked
+                                ? 'Melewati · Tersimpan'
+                                : 'Melewati (klik Simpan)'
+                              : 'Belum diisi'}
+                          </span>
+                          <span aria-hidden="true" className="opacity-50">
+                            ·
+                          </span>
+                          <span className="tabular-nums">
+                            Konsistensi:{' '}
+                            <strong
+                              className={
+                                isLight ? 'text-slate-900 font-bold' : 'text-slate-100 font-bold'
+                              }
+                            >
+                              {consistency}%
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Kanan/Bawah: Tombol Selesai, Melewati, Prioritas & Menu Titik Tiga */}
+                      <div
+                        className={`flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 shrink-0 ${
+                          isLight ? 'border-slate-200/80' : 'border-slate-700/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={() => handleCellClick(task.id, selectedDay)}
+                            className={`px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] sm:text-xs font-bold border whitespace-nowrap shrink-0 flex items-center gap-1.5 will-change-transform transition-[transform,opacity,background-color,border-color] duration-150 motion-reduce:transition-none ${
+                              locked
+                                ? isDone
+                                  ? 'bg-emerald-600 border-emerald-500 text-white cursor-not-allowed opacity-90'
+                                  : isLight
+                                  ? 'opacity-40 cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400'
+                                  : 'opacity-40 cursor-not-allowed bg-slate-800/60 border-slate-700/60 text-slate-500'
+                                : isDone
+                                ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-xs cursor-pointer active:scale-[0.96] ring-2 ring-amber-400/65'
+                                : isLight
+                                ? 'bg-emerald-50 border-emerald-300/85 text-emerald-700 hover:bg-emerald-100 cursor-pointer active:scale-[0.96]'
+                                : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 cursor-pointer active:scale-[0.96]'
+                            }`}
+                            title={
+                              locked
+                                ? 'Sudah tersimpan di database & terkunci'
+                                : 'Tandai Selesai (Melakukan)'
+                            }
+                          >
+                            {locked && isDone ? (
+                              <Lock className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                            )}
+                            <span>Selesai</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={() => handleToggleMissed(task.id, selectedDay)}
+                            className={`px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] sm:text-xs font-bold border whitespace-nowrap shrink-0 flex items-center gap-1.5 will-change-transform transition-[transform,opacity,background-color,border-color] duration-150 motion-reduce:transition-none ${
+                              locked
+                                ? isMissed
+                                  ? 'bg-rose-600 border-rose-500 text-white cursor-not-allowed opacity-90'
+                                  : isLight
+                                  ? 'opacity-40 cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400'
+                                  : 'opacity-40 cursor-not-allowed bg-slate-800/60 border-slate-700/60 text-slate-500'
+                                : isMissed
+                                ? 'bg-rose-500 border-rose-400 text-white shadow-xs cursor-pointer active:scale-[0.96] ring-2 ring-amber-400/65'
+                                : isLight
+                                ? 'bg-rose-50 border-rose-300/85 text-rose-700 hover:bg-rose-100 cursor-pointer active:scale-[0.96]'
+                                : 'bg-rose-500/15 border-rose-500/35 text-rose-300 hover:bg-rose-500/25 cursor-pointer active:scale-[0.96]'
+                            }`}
+                            title={
+                              locked
+                                ? 'Sudah tersimpan di database & terkunci'
+                                : 'Tandai Melewati (Tidak Melakukan)'
+                            }
+                          >
+                            {locked && isMissed ? (
+                              <Lock className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                            ) : (
+                              <X className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                            )}
+                            <span>Melewati</span>
+                          </button>
+                        </div>
+
+                        <div
+                          ref={isMenuOpen ? menuContainerRef : null}
+                          className="relative flex items-center gap-0.5 shrink-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFlag(task.id)}
+                            aria-label={
+                              task.flagged
+                                ? `Hapus prioritas ${task.title}`
+                                : `Tandai prioritas ${task.title}`
+                            }
+                            className={`p-2 min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center will-change-transform transition-[transform,background-color,color] duration-150 motion-reduce:transition-none cursor-pointer active:scale-[0.94] ${
+                              task.flagged
+                                ? 'text-rose-500 hover:bg-rose-500/10'
+                                : isLight
+                                ? 'text-slate-400 hover:text-rose-500 hover:bg-slate-100'
+                                : 'text-slate-400 hover:text-rose-300 hover:bg-slate-800/80'
+                            }`}
+                            title={task.flagged ? 'Hapus Prioritas' : 'Tandai Prioritas'}
+                          >
+                            <Flag
+                              className={`w-3.5 h-3.5 ${
+                                task.flagged ? 'fill-rose-500 text-rose-500' : ''
+                              }`}
+                            />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteTaskId(null);
+                              setOpenMenuTaskId((prev) => (prev === task.id ? null : task.id));
+                            }}
+                            aria-label={`Opsi untuk agenda ${task.title}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            title="Opsi Agenda (Edit & Hapus)"
+                            className={`p-2 min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center will-change-transform transition-[transform,background-color,color] duration-150 motion-reduce:transition-none cursor-pointer active:scale-[0.94] ${
+                              isMenuOpen
+                                ? isLight
+                                  ? 'bg-slate-200 text-slate-900'
+                                  : 'bg-slate-700/80 text-white'
+                                : isLight
+                                ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
+                            }`}
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+
+                          {isMenuOpen && (
+                            <div
+                              role="menu"
+                              aria-label={`Menu opsi ${task.title}`}
+                              className={`absolute right-0 top-full mt-1.5 w-48 rounded-2xl border p-1.5 shadow-xl z-40 ${
+                                isLight
+                                  ? 'bg-white border-slate-200 text-slate-800'
+                                  : 'bg-[#0F172A] border-slate-700 text-slate-100'
+                              }`}
+                            >
                               <button
                                 type="button"
                                 role="menuitem"
-                                onClick={() => setConfirmDeleteTaskId(task.id)}
+                                onClick={() => {
+                                  setOpenMenuTaskId(null);
+                                  setConfirmDeleteTaskId(null);
+                                  openEditTaskModal(task);
+                                }}
                                 className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
                                   isLight
-                                    ? 'hover:bg-rose-50 text-rose-600'
-                                    : 'hover:bg-rose-500/15 text-rose-400'
+                                    ? 'hover:bg-slate-100 text-slate-700'
+                                    : 'hover:bg-slate-800 text-slate-200'
                                 }`}
                               >
-                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>Hapus</span>
+                                <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Edit</span>
                               </button>
-                            ) : (
-                              <div
-                                className={`mt-1 p-2 rounded-xl border space-y-2 ${
-                                  isLight
-                                    ? 'bg-rose-50/80 border-rose-200'
-                                    : 'bg-rose-500/10 border-rose-500/30'
-                                }`}
-                              >
-                                <p
-                                  className={`text-[11px] font-semibold ${
-                                    isLight ? 'text-rose-800' : 'text-rose-200'
+
+                              {!isConfirmingDelete ? (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => setConfirmDeleteTaskId(task.id)}
+                                  className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                                    isLight
+                                      ? 'hover:bg-rose-50 text-rose-600'
+                                      : 'hover:bg-rose-500/15 text-rose-400'
                                   }`}
                                 >
-                                  Yakin ingin menghapus?
-                                </p>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteTaskId(null)}
-                                    className={`flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                                      isLight
-                                        ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                                        : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Hapus</span>
+                                </button>
+                              ) : (
+                                <div
+                                  className={`mt-1 p-2 rounded-xl border space-y-2 ${
+                                    isLight
+                                      ? 'bg-rose-50/80 border-rose-200'
+                                      : 'bg-rose-500/10 border-rose-500/30'
+                                  }`}
+                                >
+                                  <p
+                                    className={`text-[11px] font-semibold ${
+                                      isLight ? 'text-rose-800' : 'text-rose-200'
                                     }`}
                                   >
-                                    Batal
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setConfirmDeleteTaskId(null);
-                                      setOpenMenuTaskId(null);
-                                      void handleDeleteTask(task.id);
-                                    }}
-                                    className="flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white transition-colors cursor-pointer"
-                                  >
-                                    Ya, Hapus
-                                  </button>
+                                    Yakin ingin menghapus?
+                                  </p>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteTaskId(null)}
+                                      className={`flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                                        isLight
+                                          ? 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                                          : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                                      }`}
+                                    >
+                                      Batal
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setConfirmDeleteTaskId(null);
+                                        setOpenMenuTaskId(null);
+                                        void handleDeleteTask(task.id);
+                                      }}
+                                      className="flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+                                    >
+                                      Ya, Hapus
+                                    </button>
+                                  </div>
                                 </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -383,7 +383,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* ============================================================================ */}
       {/* 1. HEADER PENUH (KONSISTEN DENGAN GAYA BERANDA: MELENGKUNG + OVERLAY)       */}
       {/* ============================================================================ */}
-      <div className={`relative overflow-hidden mx-0 mt-3 sm:mt-4 rounded-none border-y transition-colors ${
+      <div className={`relative z-0 overflow-hidden mx-0 -mt-6 pt-6 md:-mt-[22px] md:pt-[22px] rounded-none border-b transition-colors ${
         isLight 
           ? 'bg-gradient-to-br from-[#02261C] via-[#033427] to-[#064C39] border-emerald-400/25 text-white shadow-[0_10px_26px_-10px_rgba(3,45,34,0.45)]' 
           : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 text-slate-100 shadow-[0_10px_26px_-10px_rgba(0,0,0,0.7)]'

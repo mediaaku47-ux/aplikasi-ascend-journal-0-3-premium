@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useBodyScrollLock } from '../utils/scrollLock';
+import { useKeyboardInset } from '../utils/useKeyboardInset';
 import { X, CheckSquare, TrendingUp, Wallet, StickyNote, Calendar, Mic, Camera } from 'lucide-react';
 import { Task, Habit, Transaction, QuickNote } from '../types';
 import { toISODateString, formatReadableDate, MONTH_NAMES_SHORT_ID } from '../utils/dateUtils';
@@ -37,6 +40,8 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
 }) => {
   const isLight = theme === 'light';
   const prefersReducedMotion = useReducedMotion();
+  useBodyScrollLock(isOpen);
+  const { keyboardInset, viewportHeight, isKeyboardOpen } = useKeyboardInset(isOpen);
   const [activeType, setActiveType] = useState<EntryType>(initialType || 'task');
   const [selectedDate, setSelectedDate] = useState<string>(defaultDate || toISODateString(new Date()));
 
@@ -210,44 +215,46 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
     onClose();
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
           key="new-entry-backdrop"
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0 }}
-          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' }}
+          exit={
+            prefersReducedMotion
+              ? { opacity: 0, transition: { duration: 0 } }
+              : { opacity: 0, transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] } }
+          }
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 overflow-y-auto will-change-[opacity]"
+          style={isKeyboardOpen ? { paddingBottom: `${keyboardInset}px` } : undefined}
+          className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 overscroll-none transition-[padding-bottom] duration-150 ease-out will-change-[opacity]"
         >
           <motion.div
             id="modal-entri-baru"
-            initial={
-              prefersReducedMotion
-                ? false
-                : activeType === 'task'
-                ? { opacity: 0, scale: 0.92, y: -10 }
-                : { opacity: 0, scale: 0.95, y: 12 }
-            }
-            animate={{ opacity: 1, scale: 1, y: 0 }}
+            initial={prefersReducedMotion ? false : { y: '105%' }}
+            animate={{ y: 0 }}
             exit={
               prefersReducedMotion
                 ? { opacity: 0, transition: { duration: 0 } }
-                : { opacity: 0, scale: 0.96, y: -6, transition: { duration: 0.13, ease: 'easeIn' } }
+                : { y: '105%', transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] } }
             }
             transition={
               prefersReducedMotion
                 ? { duration: 0 }
-                : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
             }
+            style={isKeyboardOpen ? { maxHeight: `${Math.max(220, viewportHeight - 16)}px` } : undefined}
             onClick={(e) => e.stopPropagation()}
             className={`${
               isLight 
-                ? 'bg-white border border-slate-200 text-slate-900 shadow-2xl' 
-                : 'bg-[#111827] border border-[#263449] text-white shadow-2xl'
-            } ${activeType === 'task' ? 'origin-top sm:origin-top-right' : 'origin-center'} rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col p-5 sm:p-6 relative my-auto will-change-[transform,opacity]`}
+                ? 'bg-white border-slate-200 text-slate-900 shadow-[0_-12px_40px_rgba(2,6,23,0.28)] sm:shadow-2xl' 
+                : 'bg-[#0F172A] border-slate-700 text-white shadow-[0_-12px_44px_rgba(0,0,0,0.65)] sm:shadow-2xl'
+            } opacity-100 rounded-t-[24px] sm:rounded-3xl border-t border-x sm:border w-full max-w-lg max-h-[88vh] max-h-[88dvh] flex flex-col p-5 sm:p-6 pb-[calc(20px+env(safe-area-inset-bottom,0px))] sm:pb-6 relative overflow-hidden overscroll-contain will-change-transform`}
           >
             {/* Header - Sesuai jenis entri masing-masing tanpa tab campur */}
             <div className={`flex justify-between items-center pb-3.5 sm:pb-4 border-b ${isLight ? 'border-slate-200' : 'border-white/10'} shrink-0 mb-3.5 sm:mb-4`}>
@@ -618,6 +625,7 @@ export const NewEntryModal: React.FC<NewEntryModalProps> = ({
       />
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

@@ -108,6 +108,18 @@ import {
   Bell
 } from 'lucide-react';
 
+const SLIDE_LEFT_FEATURE_TABS: ReadonlySet<NavTab> = new Set<NavTab>([
+  'agenda',
+  'habits',
+  'finance',
+  'progress',
+  'targets',
+  'notes',
+  'archive',
+  'calendar',
+]);
+const SLIDE_TRANSITION_DURATION_MS = 250;
+
 interface MainDashboardProps {
   currentUser: SupabaseUser;
   initialProfile?: UserProfile | null;
@@ -191,14 +203,19 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     });
   };
 
-  // Sinkronisasi kelas dark/light di document.documentElement agar Tailwind styling akurat
+  // Sinkronisasi kelas dark/light dan theme-color status bar HP sesuai tema aktif
   useEffect(() => {
+    const themeColor = theme === 'light' ? '#02261C' : '#0A111E';
     if (theme === 'light') {
       document.documentElement.classList.remove('dark');
       document.documentElement.classList.add('light');
     } else {
       document.documentElement.classList.remove('light');
       document.documentElement.classList.add('dark');
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeColor);
     }
   }, [theme]);
 
@@ -210,6 +227,38 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const [returningFromTargets, setReturningFromTargets] = useState<boolean>(false);
   const [returningToDashboard, setReturningToDashboard] = useState<boolean>(false);
   const [isInitialEntryLoading, setIsInitialEntryLoading] = useState<boolean>(true);
+  const [isNoteSheetOpen, setIsNoteSheetOpen] = useState<boolean>(false);
+  const [slideTransition, setSlideTransition] = useState<{
+    fromTab: NavTab | null;
+    id: number;
+  }>({ fromTab: null, id: 0 });
+  const slideTimerRef = useRef<number | null>(null);
+
+  const clearSlideTimer = () => {
+    if (slideTimerRef.current !== null) {
+      window.clearTimeout(slideTimerRef.current);
+      slideTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearSlideTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prefersReducedMotion && slideTransition.fromTab !== null) {
+      clearSlideTimer();
+      setSlideTransition((prev) => ({ ...prev, fromTab: null }));
+    }
+  }, [prefersReducedMotion, slideTransition.fromTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'notes' && isNoteSheetOpen) {
+      setIsNoteSheetOpen(false);
+    }
+  }, [activeTab, isNoteSheetOpen]);
 
   useEffect(() => {
     if (activeTab !== 'dashboard' || !returningFromTargets) return;
@@ -513,11 +562,10 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const isPageRiseStaggering =
     !prefersReducedMotion &&
     activeTab !== 'dashboard' &&
-    activeTab !== 'agenda' &&
+    !SLIDE_LEFT_FEATURE_TABS.has(activeTab) &&
     activeTab !== 'notifications' &&
     activeTab !== 'settings' &&
     activeTab !== 'profile' &&
-    activeTab !== 'finance' &&
     !isInitialEntryLoading &&
     !isLoadingFromSupabase &&
     settledTab !== activeTab;
@@ -1533,6 +1581,18 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       if (returningToDashboard) setReturningToDashboard(false);
       if (returningFromTargets) setReturningFromTargets(false);
     }
+    clearSlideTimer();
+    const shouldSlideLeft = !prefersReducedMotion && SLIDE_LEFT_FEATURE_TABS.has(tab);
+    if (shouldSlideLeft) {
+      const previousTab = activeTab;
+      setSlideTransition((prev) => ({ fromTab: previousTab, id: prev.id + 1 }));
+      slideTimerRef.current = window.setTimeout(() => {
+        slideTimerRef.current = null;
+        setSlideTransition((prev) => ({ ...prev, fromTab: null }));
+      }, SLIDE_TRANSITION_DURATION_MS + 25);
+    } else {
+      setSlideTransition((prev) => (prev.fromTab === null ? prev : { ...prev, fromTab: null }));
+    }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -2402,7 +2462,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       />
 
       {/* Main Container Area - Responsive Margin for Sidebar */}
-      <div className="flex-1 flex flex-col min-h-screen relative z-10 w-full min-w-0 max-w-full overflow-x-hidden md:ml-[250px]">
+      <div className="flex-1 flex flex-col min-h-screen relative z-10 w-full min-w-0 max-w-full overflow-x-clip md:ml-[250px]">
         {/* Mobile Navigation Header & Bottom Nav */}
         <MobileNav
           activeTab={activeTab}
@@ -2423,6 +2483,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
           announcements={announcements}
           notificationCount={unseenReminderCount}
+          hideBottomNav={activeTab === 'notes' && isNoteSheetOpen}
           theme={theme}
         />
 
@@ -2491,43 +2552,60 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
         {/* Main Content Viewport */}
         <LayoutGroup id="ascend-page-layout">
-          <main
-            className={`relative flex-grow w-full ${
-              activeTab === 'dashboard'
-                ? 'p-0'
-                : activeTab === 'profile' || activeTab === 'settings'
-                ? 'p-0 max-w-[1400px] mx-auto'
-                : 'p-4 sm:p-6 md:p-8 space-y-6 pb-24 md:pb-16 max-w-[1400px] mx-auto'
-            }`}
-          >
-            {activeTab === 'agenda' ? (
-              isInitialEntryLoading || isLoadingFromSupabase ? (
-                <div className="w-full">
-                  <PageTransitionSkeleton tab="agenda" theme={theme} />
-                </div>
-              ) : (
-                <div className="w-full">
-                  <AgendaView
-                    tasks={tasks}
-                    onUpdateTasks={handleUpdateTasks}
-                    onAddTask={handleAddTask}
-                    userProfile={userProfile}
-                    onOpenNewEntry={() => {
-                      setNewEntryInitialType('task');
-                      setIsNewEntryOpen(true);
-                    }}
-                    onOpenCloseMonthModal={() => setIsCloseMonthModalOpen(true)}
-                    onShowToast={showToast}
-                    theme={theme}
-                  />
-                </div>
-              )
-            ) : activeTab === 'dashboard' ? (
-              isInitialEntryLoading || isLoadingFromSupabase ? (
-                <div className="w-full">
-                  <PageTransitionSkeleton tab="dashboard" theme={theme} />
-                </div>
-              ) : (
+          <main className="relative flex-grow w-full overflow-x-clip">
+            {(() => {
+              const isSliding =
+                !prefersReducedMotion &&
+                slideTransition.fromTab !== null &&
+                slideTransition.fromTab !== activeTab;
+              const slideCanvasBg = theme === 'light' ? 'bg-white' : 'bg-[#090D16]';
+              const slideEdgeShadow =
+                theme === 'light'
+                  ? 'shadow-[-14px_0_32px_-12px_rgba(2,6,23,0.18)]'
+                  : 'shadow-[-16px_0_36px_-12px_rgba(0,0,0,0.58)]';
+
+              const getTabWrapperClassName = (tab: NavTab): string => {
+                if (tab === 'dashboard') return 'w-full p-0';
+                if (tab === 'profile' || tab === 'settings') {
+                  return 'w-full p-0 max-w-[1400px] mx-auto';
+                }
+                if (tab === 'notes' && isNoteSheetOpen) {
+                  return 'w-full px-3.5 pt-2.5 sm:p-6 md:p-8 space-y-6 pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-16 max-w-[1400px] mx-auto';
+                }
+                return 'w-full p-4 sm:p-6 md:p-8 space-y-6 pb-[calc(96px+env(safe-area-inset-bottom,0px))] md:pb-16 max-w-[1400px] mx-auto';
+              };
+
+              const renderTabContent = (tab: NavTab) => {
+                if (isInitialEntryLoading || isLoadingFromSupabase) {
+                  return (
+                    <div className="w-full">
+                      <PageTransitionSkeleton tab={tab} theme={theme} />
+                    </div>
+                  );
+                }
+
+                if (tab === 'agenda') {
+                  return (
+                    <div className="w-full">
+                      <AgendaView
+                        tasks={tasks}
+                        onUpdateTasks={handleUpdateTasks}
+                        onAddTask={handleAddTask}
+                        userProfile={userProfile}
+                        onOpenNewEntry={() => {
+                          setNewEntryInitialType('task');
+                          setIsNewEntryOpen(true);
+                        }}
+                        onOpenCloseMonthModal={() => setIsCloseMonthModalOpen(true)}
+                        onShowToast={showToast}
+                        theme={theme}
+                      />
+                    </div>
+                  );
+                }
+
+                if (tab === 'dashboard') {
+                  return (
                 <div className="w-full">
                   {!isDesktopViewport ? (
                     <div className="md:hidden">
@@ -2601,44 +2679,40 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                     </div>
                   )}
                 </div>
-              )
-            ) : activeTab === 'notifications' ? (
-              isInitialEntryLoading || isLoadingFromSupabase ? (
-                <div className="w-full">
-                  <PageTransitionSkeleton tab="notifications" theme={theme} />
-                </div>
-              ) : (
-                <div className="w-full">
-                  <Suspense fallback={<PageTransitionSkeleton tab="notifications" theme={theme} />}>
-                    <NotificationsView
-                      announcements={announcements}
-                      tasks={tasks}
-                      habits={habits}
-                      targets={targets}
-                      calendarEvents={calendarEvents}
-                      userProfile={userProfile}
-                      currentUser={currentUser}
-                      isLoadingAnnouncements={isLoadingAnnouncements}
-                      announcementsError={announcementsError}
-                      onRefreshAnnouncements={() => loadAnnouncements(false)}
-                      onNavigateToDashboard={() => handleTabChange('dashboard')}
-                      onNavigateToTab={handleTabChange}
-                      onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
-                      onSimulateReminder={handleSimulateReminder}
-                      onShowToast={showToast}
-                      theme={theme}
-                    />
-                  </Suspense>
-                </div>
-              )
-            ) : activeTab === 'settings' ? (
-              isInitialEntryLoading || isLoadingFromSupabase ? (
-                <div className="w-full">
-                  <PageTransitionSkeleton tab="settings" theme={theme} />
-                </div>
-              ) : (
-                <div className="w-full">
-                  <Suspense fallback={<PageTransitionSkeleton tab="settings" theme={theme} />}>
+                  );
+                }
+
+                if (tab === 'notifications') {
+                  return (
+                    <div className="w-full">
+                      <Suspense fallback={<PageTransitionSkeleton tab="notifications" theme={theme} />}>
+                        <NotificationsView
+                          announcements={announcements}
+                          tasks={tasks}
+                          habits={habits}
+                          targets={targets}
+                          calendarEvents={calendarEvents}
+                          userProfile={userProfile}
+                          currentUser={currentUser}
+                          isLoadingAnnouncements={isLoadingAnnouncements}
+                          announcementsError={announcementsError}
+                          onRefreshAnnouncements={() => loadAnnouncements(false)}
+                          onNavigateToDashboard={() => handleTabChange('dashboard')}
+                          onNavigateToTab={handleTabChange}
+                          onOpenAnnouncementsAdmin={isAdmin ? handleOpenAnnouncementsAdmin : undefined}
+                          onSimulateReminder={handleSimulateReminder}
+                          onShowToast={showToast}
+                          theme={theme}
+                        />
+                      </Suspense>
+                    </div>
+                  );
+                }
+
+                if (tab === 'settings') {
+                  return (
+                    <div className="w-full">
+                      <Suspense fallback={<PageTransitionSkeleton tab="settings" theme={theme} />}>
                     <SettingsView
                       userProfile={userProfile}
                       onUpdateProfile={(updatedProfile) => {
@@ -2666,16 +2740,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                       onToggleTheme={toggleTheme}
                     />
                   </Suspense>
-                </div>
-              )
-            ) : activeTab === 'profile' ? (
-              isInitialEntryLoading || isLoadingFromSupabase ? (
-                <div className="w-full">
-                  <PageTransitionSkeleton tab="profile" theme={theme} />
-                </div>
-              ) : (
-                <div className="w-full">
-                  <Suspense fallback={<PageTransitionSkeleton tab="profile" theme={theme} />}>
+                    </div>
+                  );
+                }
+
+                if (tab === 'profile') {
+                  return (
+                    <div className="w-full">
+                      <Suspense fallback={<PageTransitionSkeleton tab="profile" theme={theme} />}>
                     <ProfileView
                       userProfile={userProfile}
                       onUpdateProfile={(updatedProfile) => {
@@ -2696,16 +2768,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                       theme={theme}
                     />
                   </Suspense>
-                </div>
-              )
-            ) : activeTab === 'finance' ? (
-              isInitialEntryLoading || isLoadingFromSupabase ? (
-                <div className="w-full">
-                  <PageTransitionSkeleton tab="finance" theme={theme} />
-                </div>
-              ) : (
-                <div className="w-full">
-                  <Suspense fallback={<PageTransitionSkeleton tab="finance" theme={theme} />}>
+                    </div>
+                  );
+                }
+
+                if (tab === 'finance') {
+                  return (
+                    <div className="w-full">
+                      <Suspense fallback={<PageTransitionSkeleton tab="finance" theme={theme} />}>
                     <FinanceView
                       transactions={transactions}
                       totalBalance={totalBalance}
@@ -2729,55 +2799,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                       theme={theme}
                     />
                   </Suspense>
-                </div>
-              )
-            ) : (
-            <AnimatePresence mode="popLayout" initial={false}>
-              {isInitialEntryLoading || isLoadingFromSupabase ? (
-                <motion.div
-                  key={`skeleton-${activeTab}`}
-                  initial={prefersReducedMotion ? false : { opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={
-                    prefersReducedMotion
-                      ? { opacity: 0, transition: { duration: 0 } }
-                      : { opacity: 0, transition: { duration: 0.12, ease: 'easeOut' } }
-                  }
-                  transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.14, ease: 'easeOut' }}
-                  className="w-full"
-                >
-                  <PageTransitionSkeleton tab={activeTab} theme={theme} />
-                </motion.div>
-              ) : (
-                <motion.div
-                  key={`content-${activeTab}`}
-                  initial={
-                    prefersReducedMotion
-                      ? false
-                      : { opacity: 0, y: 12 }
-                  }
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={
-                    prefersReducedMotion
-                      ? { opacity: 0, transition: { duration: 0 } }
-                      : {
-                          opacity: 0,
-                          transition: { duration: 0.12, ease: 'easeOut' },
-                        }
-                  }
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0 }
-                      : {
-                          duration: 0.2,
-                          ease: [0.22, 1, 0.36, 1],
-                        }
-                  }
-                  className={`w-full ${isPageRiseStaggering ? 'page-rise-shell' : ''}`}
-                >
+                    </div>
+                  );
+                }
 
-          {activeTab === 'progress' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+                return (
+                  <div className={`w-full ${isPageRiseStaggering ? 'page-rise-shell' : ''}`}>
+          {tab === 'progress' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <ProgressView
                 tasks={tasks}
                 habits={habits}
@@ -2804,8 +2833,8 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'calendar' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'calendar' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <EventCalendarView
                 events={calendarEvents}
                 isLoading={isLoadingFromSupabase}
@@ -2820,8 +2849,8 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'habits' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'habits' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <HabitsView
                 habits={habits}
                 tasks={tasks}
@@ -2839,8 +2868,8 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'targets' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'targets' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <TargetsView
                 targets={targets}
                 onAddTarget={handleAddTarget}
@@ -2854,20 +2883,21 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'notes' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'notes' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <NotesView
                 notes={quickNotes}
                 userProfile={userProfile}
                 onSaveNote={handleSaveNote}
                 onDeleteNote={handleDeleteNote}
+                onSheetOpenChange={setIsNoteSheetOpen}
                 theme={theme}
               />
             </Suspense>
           )}
 
-          {activeTab === 'archive' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'archive' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <ArchiveView
                 userId={currentUser?.id}
                 tasks={tasks}
@@ -2886,8 +2916,8 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'admin-feedback' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'admin-feedback' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <AdminFeedbackView
                 currentUser={currentUser}
                 userProfile={userProfile}
@@ -2898,8 +2928,8 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
             </Suspense>
           )}
 
-          {activeTab === 'admin-portal' && (
-            <Suspense fallback={<PageTransitionSkeleton tab={activeTab} theme={theme} />}>
+          {tab === 'admin-portal' && (
+            <Suspense fallback={<PageTransitionSkeleton tab={tab} theme={theme} />}>
               <AdminPortalView
                 currentUser={currentUser}
                 userProfile={userProfile}
@@ -2912,11 +2942,34 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
               />
             </Suspense>
           )}
+                  </div>
+                );
+              };
 
-              </motion.div>
-            )}
-            </AnimatePresence>
-            )}
+              return (
+                <>
+                  {isSliding && slideTransition.fromTab && (
+                    <div
+                      key={`slide-out-${slideTransition.id}-${slideTransition.fromTab}`}
+                      aria-hidden="true"
+                      className={`${getTabWrapperClassName(slideTransition.fromTab)} absolute inset-x-0 top-0 z-0 pointer-events-none select-none ascend-page-slide-out ${slideCanvasBg}`}
+                    >
+                      {renderTabContent(slideTransition.fromTab)}
+                    </div>
+                  )}
+                  <div
+                    key={`tab-view-${activeTab}`}
+                    className={`${getTabWrapperClassName(activeTab)} ${
+                      isSliding
+                        ? `relative z-10 ascend-page-slide-in ${slideCanvasBg} ${slideEdgeShadow}`
+                        : ''
+                    }`}
+                  >
+                    {renderTabContent(activeTab)}
+                  </div>
+                </>
+              );
+            })()}
           </main>
         </LayoutGroup>
       </div>
