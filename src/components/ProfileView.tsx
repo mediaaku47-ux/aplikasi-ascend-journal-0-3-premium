@@ -368,7 +368,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     prefersReducedMotion ? '' : `dashboard-rise-item dashboard-rise-${Math.min(riseStep++, 6)}`;
 
   return (
-    <div className={`w-full min-h-[calc(100vh-80px)] pb-24 md:pb-16 ${
+    <div className={`w-full min-h-[calc(100dvh-80px)] pb-[calc(96px+env(safe-area-inset-bottom,0px))] md:pb-16 ${
       isLight ? 'bg-slate-50/60 text-slate-800' : 'bg-[#080E21] text-slate-100'
     }`}>
       {/* Input File Foto Profil Tersembunyi */}

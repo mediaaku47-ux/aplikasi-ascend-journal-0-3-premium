@@ -23,6 +23,8 @@ import {
   Palette,
   ChevronDown,
   MoreVertical,
+  Ban,
+  RotateCcw,
 } from 'lucide-react';
 import { triggerConfetti } from '../../utils/confetti';
 import { getRealToday, MONTH_NAMES_ID } from '../../utils/dateUtils';
@@ -33,15 +35,20 @@ import { HeaderCurveOverlay, UnifiedPageHeader } from '../HeaderCurveOverlay';
 import {
   NOTE_FONT_FAMILIES,
   NOTE_FONT_SIZES,
+  NOTE_HIGHLIGHT_COLORS,
   NOTE_INK_COLORS,
+  NoteHighlightColorId,
   NoteInkColorId,
+  applyInlinePatchToSelection,
+  getEffectiveStyleAtNode,
   getFontFamilyClass,
   getFontSizeClass,
+  getFontSizePx,
+  getHighlightColorCss,
   getInkColorHex,
   normalizeFontSize,
   parseEditorDomToRichLines,
   populateEditorFromNote,
-  resolveInkColorId,
 } from '../../utils/richNoteFormat';
 
 interface NotesViewProps {
@@ -198,15 +205,22 @@ export const NotesView: React.FC<NotesViewProps> = ({
     italic: boolean;
     underline: boolean;
     color: NoteInkColorId;
+    highlight: NoteHighlightColorId;
+    fontSize: NoteFontSize | null;
+    fontFamily: NoteFontFamily | null;
   }>({
     bold: false,
     italic: false,
     underline: false,
     color: 'default',
+    highlight: 'none',
+    fontSize: null,
+    fontFamily: null,
   });
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const savedSelectionRef = useRef<Range | null>(null);
   const pendingInitialNoteRef = useRef<QuickNote | null>(null);
   const pendingAppendTranscriptRef = useRef<string | null>(null);
 
@@ -279,8 +293,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (!editorEl) return;
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
-    const anchorNode = selection.anchorNode;
-    if (!anchorNode || !editorEl.contains(anchorNode)) return;
+    const range = selection.getRangeAt(0);
+    if (!editorEl.contains(range.commonAncestorContainer)) return;
+
+    // Persist latest range so clicking dropdown buttons on mobile/desktop never drops selection
+    savedSelectionRef.current = range.cloneRange();
 
     let bold = false;
     let italic = false;
@@ -293,23 +310,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
       // Ignore queryCommandState fallback
     }
 
-    let color: NoteInkColorId = 'default';
-    let curr: Node | null = anchorNode;
-    while (curr && curr !== editorEl) {
-      if (curr.nodeType === Node.ELEMENT_NODE) {
-        const el = curr as HTMLElement;
-        const resolved = resolveInkColorId(
-          el.getAttribute('data-ink-color') || el.style?.color || el.getAttribute('color')
-        );
-        if (resolved) {
-          color = resolved;
-          break;
-        }
-      }
-      curr = curr.parentNode;
-    }
-
-    setActiveFormats({ bold, italic, underline, color });
+    const effective = getEffectiveStyleAtNode(selection.anchorNode, editorEl);
+    setActiveFormats({
+      bold: bold || effective.bold,
+      italic: italic || effective.italic,
+      underline: underline || effective.underline,
+      color: effective.color || 'default',
+      highlight: effective.highlight || 'none',
+      fontSize: effective.fontSize || null,
+      fontFamily: effective.fontFamily || null,
+    });
   }, []);
 
   useEffect(() => {
@@ -463,7 +473,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setFontFamily('sans');
     setFontSize('16');
     setOpenToolbarMenu(null);
-    setActiveFormats({ bold: false, italic: false, underline: false, color: 'default' });
+    savedSelectionRef.current = null;
+    setActiveFormats({
+      bold: false,
+      italic: false,
+      underline: false,
+      color: 'default',
+      highlight: 'none',
+      fontSize: null,
+      fontFamily: null,
+    });
     setIsEditorPageOpen(true);
   };
 
@@ -480,12 +499,22 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setFontFamily(note.fontFamily || 'sans');
     setFontSize(normalizeFontSize(note.fontSize));
     setOpenToolbarMenu(null);
-    setActiveFormats({ bold: false, italic: false, underline: false, color: 'default' });
+    savedSelectionRef.current = null;
+    setActiveFormats({
+      bold: false,
+      italic: false,
+      underline: false,
+      color: 'default',
+      highlight: 'none',
+      fontSize: null,
+      fontFamily: null,
+    });
     setIsEditorPageOpen(true);
   };
 
   const closeEditorPage = () => {
     setOpenToolbarMenu(null);
+    savedSelectionRef.current = null;
     setIsEditorPageOpen(false);
     setEditingNote(null);
     setInitialEditorSnapshot(null);
@@ -513,10 +542,32 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const canSaveNote = plainContent.trim().length > 0 && hasNoteChanges;
 
+  const getActiveOrSavedRange = (): Range | null => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return null;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const liveRange = sel.getRangeAt(0);
+      if (editorEl.contains(liveRange.commonAncestorContainer)) {
+        return liveRange;
+      }
+    }
+    const saved = savedSelectionRef.current;
+    if (saved && editorEl.contains(saved.commonAncestorContainer)) {
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(saved);
+      }
+      return saved;
+    }
+    return null;
+  };
+
   const execFormatCommand = (command: 'bold' | 'italic' | 'underline') => {
     const editorEl = editorRef.current;
     if (!editorEl) return;
     editorEl.focus();
+    getActiveOrSavedRange();
     try {
       document.execCommand(command, false);
     } catch {
@@ -525,22 +576,90 @@ export const NotesView: React.FC<NotesViewProps> = ({
     syncEditorState();
   };
 
-  const applyInkColor = (colorId: NoteInkColorId) => {
+  const applyInlineStylePatch = (patch: {
+    fontSize?: NoteFontSize;
+    fontFamily?: NoteFontFamily;
+    color?: NoteInkColorId | null;
+    highlight?: NoteHighlightColorId | null;
+  }) => {
     const editorEl = editorRef.current;
     if (!editorEl) return;
     editorEl.focus();
-    const option = NOTE_INK_COLORS.find((c) => c.id === colorId) || NOTE_INK_COLORS[0];
-    const targetHex = isLight ? option.lightHex : option.darkHex;
 
-    try {
-      document.execCommand('styleWithCSS', false, 'true');
-      document.execCommand('foreColor', false, targetHex);
-    } catch {
-      // Ignore fallback
+    let range = getActiveOrSavedRange();
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(editorEl);
+      range.collapse(false);
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
     }
 
-    setActiveFormats((prev) => ({ ...prev, color: colorId }));
+    const updatedRange = applyInlinePatchToSelection(editorEl, range, patch, isLight);
+    if (updatedRange) {
+      savedSelectionRef.current = updatedRange.cloneRange();
+    }
+
+    setActiveFormats((prev) => ({
+      ...prev,
+      ...(patch.fontSize !== undefined ? { fontSize: patch.fontSize } : {}),
+      ...(patch.fontFamily !== undefined ? { fontFamily: patch.fontFamily } : {}),
+      ...(patch.color !== undefined
+        ? { color: patch.color && patch.color !== 'default' ? patch.color : 'default' }
+        : {}),
+      ...(patch.highlight !== undefined
+        ? { highlight: patch.highlight && patch.highlight !== 'none' ? patch.highlight : 'none' }
+        : {}),
+    }));
+
     syncEditorState();
+  };
+
+  const applyFontFamilyToSelection = (nextFamily: NoteFontFamily) => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    const range = getActiveOrSavedRange();
+    const isEmptyNote = !plainContent.trim();
+
+    if (isEmptyNote && (!range || range.collapsed)) {
+      setFontFamily(nextFamily);
+      setActiveFormats((prev) => ({ ...prev, fontFamily: nextFamily }));
+      editorEl.focus();
+      return;
+    }
+
+    applyInlineStylePatch({ fontFamily: nextFamily });
+  };
+
+  const applyFontSizeToSelection = (nextSize: NoteFontSize) => {
+    const editorEl = editorRef.current;
+    if (!editorEl) return;
+    const range = getActiveOrSavedRange();
+    const isEmptyNote = !plainContent.trim();
+
+    if (isEmptyNote && (!range || range.collapsed)) {
+      setFontSize(nextSize);
+      setActiveFormats((prev) => ({ ...prev, fontSize: nextSize }));
+      editorEl.focus();
+      return;
+    }
+
+    applyInlineStylePatch({ fontSize: nextSize });
+  };
+
+  const applyInkColor = (colorId: NoteInkColorId) => {
+    applyInlineStylePatch({ color: colorId === 'default' ? null : colorId });
+  };
+
+  const applyHighlightColor = (highlightId: NoteHighlightColorId) => {
+    applyInlineStylePatch({ highlight: highlightId === 'none' ? null : highlightId });
+  };
+
+  const resetAllColors = () => {
+    applyInlineStylePatch({ color: null, highlight: null });
   };
 
   const handleSaveEditorNote = (e?: React.FormEvent) => {
@@ -711,14 +830,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const renderNoteRichBody = (note: QuickNote, fullPage = false) => {
     const familyClass = getFontFamilyClass(note.fontFamily);
-    const sizeClass = getFontSizeClass(note.fontSize, fullPage ? 'editor' : 'card');
+    const mode: 'editor' | 'card' = fullPage ? 'editor' : 'card';
+    const sizeClass = getFontSizeClass(note.fontSize, mode);
     const heightClass = fullPage ? 'min-h-[46vh]' : 'min-h-[84px]';
 
     if (note.richContent && note.richContent.length > 0) {
       return (
         <div
           style={ruledPaperStyle}
-          className={`${heightClass} py-1 font-medium break-words ${familyClass} ${sizeClass} ${
+          className={`${heightClass} py-1 font-medium break-words select-text cursor-text ${familyClass} ${sizeClass} ${
             isLight ? 'text-slate-800' : 'text-slate-200'
           }`}
         >
@@ -729,11 +849,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
               ) : (
                 line.map((seg, segIdx) => {
                   const colorHex = getInkColorHex(seg.color, isLight);
+                  const highlightBg = getHighlightColorCss(seg.highlight, isLight);
+                  const segStyle: React.CSSProperties = {};
+                  if (colorHex) segStyle.color = colorHex;
+                  if (highlightBg) {
+                    segStyle.backgroundColor = highlightBg;
+                    segStyle.borderRadius = '3px';
+                    segStyle.padding = '0 1px';
+                  }
+                  if (seg.fontSize) {
+                    segStyle.fontSize = `${getFontSizePx(seg.fontSize, mode)}px`;
+                    segStyle.lineHeight = '1.5';
+                  }
                   return (
                     <span
                       key={segIdx}
-                      style={colorHex ? { color: colorHex } : undefined}
+                      style={Object.keys(segStyle).length > 0 ? segStyle : undefined}
                       className={[
+                        seg.fontFamily ? getFontFamilyClass(seg.fontFamily) : '',
                         seg.bold ? 'font-bold' : '',
                         seg.italic ? 'italic' : '',
                         seg.underline ? 'underline decoration-1 underline-offset-4' : '',
@@ -755,7 +888,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return (
       <div
         style={ruledPaperStyle}
-        className={`${heightClass} py-1 whitespace-pre-wrap font-medium break-words ${familyClass} ${sizeClass} ${
+        className={`${heightClass} py-1 whitespace-pre-wrap font-medium break-words select-text cursor-text ${familyClass} ${sizeClass} ${
           isLight ? 'text-slate-800' : 'text-slate-200'
         }`}
       >
@@ -787,6 +920,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         <>
           <div
             id="note-blank-page-editor"
+            data-no-swipe="true"
             className="pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-16 space-y-4"
           >
             {/* Bar Navigasi Atas Halaman Kosong */}
@@ -957,148 +1091,167 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   </button>
                 </div>
 
-                {/* Pilihan Model Teks (Terlipat -> Klik untuk Buka) */}
+                {/* Pilihan Model Teks per Seleksi (Terlipat -> Klik untuk Buka) */}
                 <div className="relative shrink-0 pr-1 sm:pr-2 border-r border-current/10">
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() =>
-                      setOpenToolbarMenu((prev) => (prev === 'font' ? null : 'font'))
-                    }
-                    aria-expanded={openToolbarMenu === 'font'}
-                    aria-label="Pilih Model Teks"
-                    title="Model Teks"
-                    className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold flex items-center gap-0.5 sm:gap-1 transition-all cursor-pointer border ${
-                      openToolbarMenu === 'font'
-                        ? isLight
-                          ? 'bg-[#032D22] border-[#032D22] text-white'
-                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
-                        : isLight
-                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
-                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
-                    }`}
-                  >
-                    <Type className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                    <span className={getFontFamilyClass(fontFamily)}>
-                      {NOTE_FONT_FAMILIES.find((f) => f.id === fontFamily)?.label || 'Sans'}
-                    </span>
-                    <ChevronDown
-                      className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
-                        openToolbarMenu === 'font' ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {openToolbarMenu === 'font' && (
-                    <div
-                      className={`absolute left-0 top-full mt-1.5 z-30 min-w-[110px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 ${
-                        isLight
-                          ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
-                          : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
-                      }`}
-                    >
-                      {NOTE_FONT_FAMILIES.map((ff) => (
+                  {(() => {
+                    const displayFontFamily: NoteFontFamily = activeFormats.fontFamily || fontFamily;
+                    return (
+                      <>
                         <button
-                          key={ff.id}
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setFontFamily(ff.id);
-                            setOpenToolbarMenu(null);
-                          }}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${ff.className} ${
-                            fontFamily === ff.id
+                          onClick={() =>
+                            setOpenToolbarMenu((prev) => (prev === 'font' ? null : 'font'))
+                          }
+                          aria-expanded={openToolbarMenu === 'font'}
+                          aria-label="Pilih Model Teks Sebagian"
+                          title="Model Teks (teks yang diblok atau yang baru diketik)"
+                          className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold flex items-center gap-0.5 sm:gap-1 transition-all cursor-pointer border ${
+                            openToolbarMenu === 'font'
                               ? isLight
-                                ? 'bg-[#032D22] text-white'
-                                : 'bg-cyan-400/20 text-cyan-200'
+                                ? 'bg-[#032D22] border-[#032D22] text-white'
+                                : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
                               : isLight
-                              ? 'text-stone-700 hover:bg-[#F3ECE0]'
-                              : 'text-slate-200 hover:bg-[#1B2947]'
+                              ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
+                              : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
                           }`}
                         >
-                          <span>{ff.label}</span>
-                          {fontFamily === ff.id && <Check className="w-3 h-3" />}
+                          <Type className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                          <span className={getFontFamilyClass(displayFontFamily)}>
+                            {NOTE_FONT_FAMILIES.find((f) => f.id === displayFontFamily)?.label || 'Sans'}
+                          </span>
+                          <ChevronDown
+                            className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
+                              openToolbarMenu === 'font' ? 'rotate-180' : ''
+                            }`}
+                          />
                         </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
 
-                {/* Pilihan Ukuran Teks Angka (Terlipat -> Klik untuk Buka) */}
-                <div className="relative shrink-0 pr-1 sm:pr-2 border-r border-current/10">
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() =>
-                      setOpenToolbarMenu((prev) => (prev === 'size' ? null : 'size'))
-                    }
-                    aria-expanded={openToolbarMenu === 'size'}
-                    aria-label="Pilih Ukuran Teks"
-                    title="Ukuran Teks"
-                    className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-mono font-bold flex items-center gap-0.5 sm:gap-1 transition-all cursor-pointer border ${
-                      openToolbarMenu === 'size'
-                        ? isLight
-                          ? 'bg-[#032D22] border-[#032D22] text-white'
-                          : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
-                        : isLight
-                        ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
-                        : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
-                    }`}
-                  >
-                    <span>{normalizeFontSize(fontSize)}</span>
-                    <ChevronDown
-                      className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
-                        openToolbarMenu === 'size' ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {openToolbarMenu === 'size' && (
-                    <div
-                      className={`absolute left-0 top-full mt-1.5 z-30 min-w-[74px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 ${
-                        isLight
-                          ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
-                          : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
-                      }`}
-                    >
-                      {NOTE_FONT_SIZES.map((sz) => {
-                        const activeSize = normalizeFontSize(fontSize) === sz.id;
-                        return (
-                          <button
-                            key={sz.id}
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              setFontSize(sz.id);
-                              setOpenToolbarMenu(null);
-                            }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-mono font-bold flex items-center justify-between transition-colors cursor-pointer ${
-                              activeSize
-                                ? isLight
-                                  ? 'bg-[#032D22] text-white'
-                                  : 'bg-cyan-400/20 text-cyan-200'
-                                : isLight
-                                ? 'text-stone-700 hover:bg-[#F3ECE0]'
-                                : 'text-slate-200 hover:bg-[#1B2947]'
+                        {openToolbarMenu === 'font' && (
+                          <div
+                            className={`absolute left-0 top-full mt-1.5 z-30 min-w-[110px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 ${
+                              isLight
+                                ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
+                                : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
                             }`}
                           >
-                            <span>{sz.label}</span>
-                            {activeSize && <Check className="w-3 h-3" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                            {NOTE_FONT_FAMILIES.map((ff) => {
+                              const activeFont = displayFontFamily === ff.id;
+                              return (
+                                <button
+                                  key={ff.id}
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    applyFontFamilyToSelection(ff.id);
+                                    setOpenToolbarMenu(null);
+                                  }}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center justify-between transition-colors cursor-pointer ${ff.className} ${
+                                    activeFont
+                                      ? isLight
+                                        ? 'bg-[#032D22] text-white'
+                                        : 'bg-cyan-400/20 text-cyan-200'
+                                      : isLight
+                                      ? 'text-stone-700 hover:bg-[#F3ECE0]'
+                                      : 'text-slate-200 hover:bg-[#1B2947]'
+                                  }`}
+                                >
+                                  <span>{ff.label}</span>
+                                  {activeFont && <Check className="w-3 h-3" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
-                {/* Pilihan Warna Font (Terlipat -> Klik untuk Buka) */}
+                {/* Pilihan Ukuran Teks Angka per Seleksi (Terlipat -> Klik untuk Buka) */}
+                <div className="relative shrink-0 pr-1 sm:pr-2 border-r border-current/10">
+                  {(() => {
+                    const displaySize = normalizeFontSize(activeFormats.fontSize || fontSize);
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            setOpenToolbarMenu((prev) => (prev === 'size' ? null : 'size'))
+                          }
+                          aria-expanded={openToolbarMenu === 'size'}
+                          aria-label="Pilih Ukuran Teks Sebagian"
+                          title="Ukuran Teks (teks yang diblok)"
+                          className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-mono font-bold flex items-center gap-0.5 sm:gap-1 transition-all cursor-pointer border ${
+                            openToolbarMenu === 'size'
+                              ? isLight
+                                ? 'bg-[#032D22] border-[#032D22] text-white'
+                                : 'bg-cyan-400/25 border-cyan-400/60 text-cyan-200'
+                              : isLight
+                              ? 'bg-white/85 hover:bg-white border-[#E4DBC8] text-stone-700'
+                              : 'bg-[#1B2844] hover:bg-[#233457] border-[#2C3E60] text-slate-200'
+                          }`}
+                        >
+                          <span>{displaySize}</span>
+                          <ChevronDown
+                            className={`w-2.5 h-2.5 sm:w-3 sm:h-3 transition-transform ${
+                              openToolbarMenu === 'size' ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {openToolbarMenu === 'size' && (
+                          <div
+                            className={`absolute left-0 top-full mt-1.5 z-30 min-w-[80px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 ${
+                              isLight
+                                ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
+                                : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
+                            }`}
+                          >
+                            {NOTE_FONT_SIZES.map((sz) => {
+                              const activeSize = displaySize === sz.id;
+                              return (
+                                <button
+                                  key={sz.id}
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => {
+                                    applyFontSizeToSelection(sz.id);
+                                    setOpenToolbarMenu(null);
+                                  }}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-mono font-bold flex items-center justify-between transition-colors cursor-pointer ${
+                                    activeSize
+                                      ? isLight
+                                        ? 'bg-[#032D22] text-white'
+                                        : 'bg-cyan-400/20 text-cyan-200'
+                                      : isLight
+                                      ? 'text-stone-700 hover:bg-[#F3ECE0]'
+                                      : 'text-slate-200 hover:bg-[#1B2947]'
+                                  }`}
+                                >
+                                  <span>{sz.label}</span>
+                                  {activeSize && <Check className="w-3 h-3" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* Pilihan Warna Teks, Highlight & Reset Tanpa Warna (per Seleksi) */}
                 <div className="relative shrink-0">
                   {(() => {
                     const activeInkOption =
                       NOTE_INK_COLORS.find((c) => c.id === activeFormats.color) || NOTE_INK_COLORS[0];
+                    const hasCustomInk = activeFormats.color !== 'default';
                     const activeSwatchHex = isLight
                       ? activeInkOption.lightHex
                       : activeInkOption.darkHex;
+                    const activeHighlightBg = getHighlightColorCss(activeFormats.highlight, isLight);
                     return (
                       <button
                         type="button"
@@ -1107,8 +1260,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           setOpenToolbarMenu((prev) => (prev === 'color' ? null : 'color'))
                         }
                         aria-expanded={openToolbarMenu === 'color'}
-                        aria-label="Pilih Warna Font"
-                        title="Warna Font"
+                        aria-label="Pilih Warna Teks dan Sorotan"
+                        title="Warna Teks, Sorotan & Tanpa Warna"
                         className={`h-7 sm:h-8 px-1.5 sm:px-2 rounded-md flex items-center gap-1 transition-all cursor-pointer border ${
                           openToolbarMenu === 'color'
                             ? isLight
@@ -1122,9 +1275,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         <Palette className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                         <span
                           aria-hidden="true"
-                          style={{ backgroundColor: activeSwatchHex }}
+                          style={{
+                            backgroundColor: hasCustomInk ? activeSwatchHex : 'transparent',
+                            boxShadow: activeHighlightBg ? `0 0 0 2px ${activeHighlightBg}` : undefined,
+                          }}
                           className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border shrink-0 ${
-                            isLight ? 'border-stone-300' : 'border-white/40'
+                            hasCustomInk
+                              ? isLight
+                                ? 'border-stone-300'
+                                : 'border-white/40'
+                              : isLight
+                              ? 'border-stone-400 border-dashed'
+                              : 'border-slate-400 border-dashed'
                           }`}
                         />
                         <ChevronDown
@@ -1138,39 +1300,135 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                   {openToolbarMenu === 'color' && (
                     <div
-                      className={`absolute right-0 top-full mt-1.5 z-30 p-2 rounded-lg border shadow-xl flex items-center gap-1.5 ${
+                      className={`absolute right-0 top-full mt-1.5 z-30 p-2.5 rounded-lg border shadow-xl w-[224px] space-y-2.5 ${
                         isLight
                           ? 'bg-[#FFFCF5] border-[#DFD5C0] shadow-stone-900/15'
                           : 'bg-[#121B30] border-[#2D3E60] shadow-black/60'
                       }`}
                     >
-                      {NOTE_INK_COLORS.map((ink) => {
-                        const isSelected = activeFormats.color === ink.id;
-                        const hex = isLight ? ink.lightHex : ink.darkHex;
-                        return (
-                          <button
-                            key={ink.id}
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => {
-                              applyInkColor(ink.id);
-                              setOpenToolbarMenu(null);
-                            }}
-                            title={`Warna ${ink.label}`}
-                            aria-label={`Warna Font ${ink.label}`}
-                            style={{ backgroundColor: hex }}
-                            className={`w-6 h-6 rounded-full cursor-pointer transition-transform border-2 shrink-0 ${
-                              isSelected
-                                ? isLight
-                                  ? 'scale-110 border-slate-900 ring-2 ring-teal-600/40'
-                                  : 'scale-110 border-white ring-2 ring-cyan-400/50'
-                                : isLight
-                                ? 'border-white/90 hover:scale-105'
-                                : 'border-slate-900/80 hover:scale-105'
-                            }`}
-                          />
-                        );
-                      })}
+                      {/* Warna Teks */}
+                      <div className="space-y-1.5">
+                        <div
+                          className={`text-[10px] font-bold uppercase tracking-wider ${
+                            isLight ? 'text-stone-500' : 'text-slate-400'
+                          }`}
+                        >
+                          Warna Teks
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          {NOTE_INK_COLORS.map((ink) => {
+                            const isDefault = ink.id === 'default';
+                            const isSelected = activeFormats.color === ink.id;
+                            const hex = isLight ? ink.lightHex : ink.darkHex;
+                            return (
+                              <button
+                                key={ink.id}
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  applyInkColor(ink.id);
+                                  setOpenToolbarMenu(null);
+                                }}
+                                title={isDefault ? 'Tanpa Warna (Reset Warna Teks)' : `Warna ${ink.label}`}
+                                aria-label={isDefault ? 'Tanpa Warna Teks' : `Warna Font ${ink.label}`}
+                                style={isDefault ? undefined : { backgroundColor: hex }}
+                                className={`w-6 h-6 rounded-full cursor-pointer transition-transform border-2 shrink-0 flex items-center justify-center ${
+                                  isDefault
+                                    ? isLight
+                                      ? 'bg-white text-slate-600'
+                                      : 'bg-[#1A2642] text-slate-300'
+                                    : ''
+                                } ${
+                                  isSelected
+                                    ? isLight
+                                      ? 'scale-110 border-slate-900 ring-2 ring-teal-600/40'
+                                      : 'scale-110 border-white ring-2 ring-cyan-400/50'
+                                    : isLight
+                                    ? isDefault
+                                      ? 'border-stone-300 hover:scale-105'
+                                      : 'border-white/90 hover:scale-105'
+                                    : isDefault
+                                    ? 'border-slate-600 hover:scale-105'
+                                    : 'border-slate-900/80 hover:scale-105'
+                                }`}
+                              >
+                                {isDefault && <Ban className="w-3.5 h-3.5" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Warna Sorotan / Highlight */}
+                      <div className="space-y-1.5">
+                        <div
+                          className={`text-[10px] font-bold uppercase tracking-wider ${
+                            isLight ? 'text-stone-500' : 'text-slate-400'
+                          }`}
+                        >
+                          Sorotan Teks
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          {NOTE_HIGHLIGHT_COLORS.map((hl) => {
+                            const isNone = hl.id === 'none';
+                            const isSelected = activeFormats.highlight === hl.id;
+                            const swatchColor = isLight ? hl.swatchLight : hl.swatchDark;
+                            return (
+                              <button
+                                key={hl.id}
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => {
+                                  applyHighlightColor(hl.id);
+                                  setOpenToolbarMenu(null);
+                                }}
+                                title={isNone ? 'Tanpa Sorotan' : `Sorotan ${hl.label}`}
+                                aria-label={isNone ? 'Tanpa Sorotan' : `Sorotan ${hl.label}`}
+                                style={isNone ? undefined : { backgroundColor: swatchColor }}
+                                className={`w-6 h-6 rounded-md cursor-pointer transition-transform border-2 shrink-0 flex items-center justify-center ${
+                                  isNone
+                                    ? isLight
+                                      ? 'bg-white text-slate-600'
+                                      : 'bg-[#1A2642] text-slate-300'
+                                    : ''
+                                } ${
+                                  isSelected
+                                    ? isLight
+                                      ? 'scale-110 border-slate-900 ring-2 ring-teal-600/40'
+                                      : 'scale-110 border-white ring-2 ring-cyan-400/50'
+                                    : isLight
+                                    ? isNone
+                                      ? 'border-stone-300 hover:scale-105'
+                                      : 'border-white/80 hover:scale-105'
+                                    : isNone
+                                    ? 'border-slate-600 hover:scale-105'
+                                    : 'border-slate-900/70 hover:scale-105'
+                                }`}
+                              >
+                                {isNone && <Ban className="w-3.5 h-3.5" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Tombol Reset Semua Warna pada Bagian yang Dipilih */}
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          resetAllColors();
+                          setOpenToolbarMenu(null);
+                        }}
+                        className={`w-full pt-2 mt-1 border-t flex items-center justify-center gap-1.5 text-[11px] font-bold py-1.5 rounded-md transition-colors cursor-pointer ${
+                          isLight
+                            ? 'border-[#E6DEC9] text-slate-700 hover:bg-[#F3ECE0]'
+                            : 'border-[#283856] text-slate-200 hover:bg-[#1B2947]'
+                        }`}
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Tanpa Warna (Reset)</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1216,11 +1474,52 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onInput={syncEditorState}
                   onKeyUp={refreshActiveFormats}
                   onMouseUp={refreshActiveFormats}
+                  onTouchEnd={refreshActiveFormats}
+                  onCopy={(e) => {
+                    const sel = window.getSelection();
+                    const rawText = sel ? sel.toString() : '';
+                    if (rawText.includes('\u200B')) {
+                      e.preventDefault();
+                      e.clipboardData.setData('text/plain', rawText.replace(/\u200B/g, ''));
+                    }
+                  }}
+                  onCut={(e) => {
+                    const sel = window.getSelection();
+                    const rawText = sel ? sel.toString() : '';
+                    if (rawText.includes('\u200B')) {
+                      e.preventDefault();
+                      e.clipboardData.setData('text/plain', rawText.replace(/\u200B/g, ''));
+                      try {
+                        document.execCommand('delete');
+                      } catch {
+                        sel?.deleteFromDocument();
+                      }
+                      syncEditorState();
+                    }
+                  }}
                   onPaste={(e) => {
                     e.preventDefault();
                     const text = e.clipboardData.getData('text/plain');
                     if (text) {
-                      document.execCommand('insertText', false, text);
+                      let inserted = false;
+                      try {
+                        inserted = document.execCommand('insertText', false, text);
+                      } catch {
+                        inserted = false;
+                      }
+                      if (!inserted) {
+                        const sel = window.getSelection();
+                        if (sel && sel.rangeCount > 0) {
+                          const range = sel.getRangeAt(0);
+                          range.deleteContents();
+                          const node = document.createTextNode(text);
+                          range.insertNode(node);
+                          range.setStartAfter(node);
+                          range.collapse(true);
+                          sel.removeAllRanges();
+                          sel.addRange(range);
+                        }
+                      }
                       syncEditorState();
                     }
                   }}
@@ -1231,7 +1530,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }
                   }}
                   style={ruledPaperStyle}
-                  className={`w-full min-h-[52vh] py-1 outline-hidden break-words ${getFontFamilyClass(
+                  className={`w-full min-h-[52vh] py-1 outline-hidden break-words select-text cursor-text ${getFontFamilyClass(
                     fontFamily
                   )} ${getFontSizeClass(fontSize, 'editor')} ${
                     isLight ? 'text-slate-800' : 'text-slate-100'
@@ -1287,6 +1586,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         /* HALAMAN BACA KERTAS PENUH (Ketika Kartu Catatan Diklik) */
         <div
           id="note-full-page-reader"
+          data-no-swipe="true"
           className="pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-16 space-y-4"
         >
           {/* Bar Navigasi Atas Halaman Baca Penuh */}

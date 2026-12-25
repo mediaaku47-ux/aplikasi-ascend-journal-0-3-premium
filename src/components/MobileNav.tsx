@@ -390,11 +390,13 @@ export const MobileNav: React.FC<MobileNavProps> = ({
               : 'bg-gradient-to-br from-[#0A111E] via-[#0F1B2E] to-[#12263C] border-teal-400/20 shadow-[0_-10px_26px_-10px_rgba(0,0,0,0.72)]'
           }`}
         >
-          {/* Perpanjangan warna bawah untuk menutup celah sub-piksel / gesture bar HP */}
+          {/* Perpanjangan gradasi bawah agar menyatu penuh sampai tepi layar HP / gesture bar */}
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-x-0 -bottom-4 h-4 ${
-              isLight ? 'bg-[#033427]' : 'bg-[#0F1B2E]'
+            className={`pointer-events-none absolute inset-x-0 top-full h-[calc(env(safe-area-inset-bottom,0px)+64px)] ${
+              isLight
+                ? 'bg-gradient-to-r from-[#02261C] via-[#033427] to-[#064C39]'
+                : 'bg-gradient-to-r from-[#0A111E] via-[#0F1B2E] to-[#12263C]'
             }`}
           />
           {navItems.map((item) => {

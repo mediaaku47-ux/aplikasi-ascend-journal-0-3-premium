@@ -421,10 +421,10 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
     <div id="pelacak-kebiasaan-card" className="space-y-5">
       {habits.length === 0 ? (
         <div 
-          className={`rounded-[28px] p-8 text-center border transition-all ${
+          className={`rounded-[14px] p-8 text-center border transition-colors relative overflow-hidden ${
             isLight
-              ? 'bg-white border-slate-200 text-slate-800 shadow-[0_4px_24px_rgba(0,0,0,0.04)]'
-              : 'bg-[#151B26] border-slate-800 text-white shadow-xl'
+              ? 'bg-gradient-to-br from-orange-50/70 via-white to-slate-50 border-slate-200/90 text-slate-800 shadow-[0_6px_24px_-8px_rgba(15,23,42,0.08)]'
+              : 'bg-gradient-to-br from-[#162238] via-[#0F182A] to-[#0B1220] border-slate-700/70 text-white shadow-[0_12px_32px_-12px_rgba(0,0,0,0.55)]'
           }`}
         >
           <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center mb-3 bg-slate-800/40 border border-slate-700/50">
@@ -464,43 +464,43 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
           return (
             <div 
               key={habit.id}
-              className={`rounded-[30px] p-5 sm:p-7 transition-all duration-300 border relative overflow-hidden ${
-                isLight
-                  ? 'text-slate-900'
-                  : 'text-white'
+              className={`rounded-[14px] p-5 sm:p-6 transition-colors duration-200 border-[1.5px] relative overflow-hidden ${
+                isLight ? 'text-slate-900' : 'text-white'
               }`}
               style={{
-                borderColor: isLight ? `${habitColor}55` : `${habitColor}60`,
+                borderColor: isLight ? `${habitColor}80` : `${habitColor}95`,
                 boxShadow: isLight
-                  ? `0 0 28px -2px ${habitColor}35, 0 10px 32px rgba(0,0,0,0.06), inset 0 1px 0 ${habitColor}50`
-                  : `0 0 34px -2px ${habitColor}50, 0 14px 40px rgba(0,0,0,0.5), inset 0 1px 0 ${habitColor}60`,
+                  ? `0 0 0 1px ${habitColor}1A inset, 0 0 20px -6px ${habitColor}35, 0 10px 28px -10px rgba(15,23,42,0.08)`
+                  : `0 0 0 1px ${habitColor}2A inset, 0 0 24px -6px ${habitColor}55, 0 14px 36px -12px rgba(0,0,0,0.6)`,
                 background: isLight
-                  ? `linear-gradient(180deg, ${habitColor}12 0%, #ffffff 32%)`
-                  : `linear-gradient(180deg, ${habitColor}22 0%, #151B26 32%)`,
+                  ? `linear-gradient(180deg, ${habitColor}1A 0%, #FFFFFF 48%, ${habitColor}18 100%)`
+                  : `linear-gradient(180deg, ${habitColor}26 0%, #111B30 48%, ${habitColor}24 100%)`,
               }}
             >
-              {/* Garis Aksen Atas: Menggunakan gradasi dan pendaran warna aksen */}
-              <div 
+              {/* Tekstur titik halus merata di seluruh kartu */}
+              <div
                 aria-hidden="true"
-                className="absolute top-0 left-0 right-0 h-1.5 z-20 pointer-events-none"
+                className={`absolute inset-0 pointer-events-none ${
+                  isLight ? 'opacity-[0.045]' : 'opacity-[0.07]'
+                }`}
                 style={{
-                  background: `linear-gradient(90deg, ${habitColor}40 0%, ${habitColor} 50%, ${habitColor}40 100%)`,
-                  boxShadow: `0 0 14px ${habitColor}, 0 2px 8px ${habitColor}88`,
+                  backgroundImage: `radial-gradient(${habitColor} 1px, transparent 1px)`,
+                  backgroundSize: '18px 18px',
                 }}
               />
 
-              {/* Semburan pendaran warna lembut di bagian atas kartu */}
-              <div 
+              {/* Pendaran warna seimbang di keempat sisi/sudut kartu */}
+              <div
                 aria-hidden="true"
-                className="absolute top-0 left-0 right-0 h-32 pointer-events-none"
+                className="absolute inset-0 pointer-events-none"
                 style={{
                   background: isLight
-                    ? `radial-gradient(120% 100% at 50% 0%, ${habitColor}20 0%, ${habitColor}05 50%, transparent 100%)`
-                    : `radial-gradient(120% 100% at 50% 0%, ${habitColor}32 0%, ${habitColor}0C 55%, transparent 100%)`,
+                    ? `radial-gradient(ellipse at top left, ${habitColor}1C 0%, transparent 55%), radial-gradient(ellipse at bottom right, ${habitColor}1C 0%, transparent 55%), radial-gradient(ellipse at top right, ${habitColor}14 0%, transparent 55%), radial-gradient(ellipse at bottom left, ${habitColor}14 0%, transparent 55%)`
+                    : `radial-gradient(ellipse at top left, ${habitColor}2E 0%, transparent 55%), radial-gradient(ellipse at bottom right, ${habitColor}2E 0%, transparent 55%), radial-gradient(ellipse at top right, ${habitColor}22 0%, transparent 55%), radial-gradient(ellipse at bottom left, ${habitColor}22 0%, transparent 55%)`,
                 }}
               />
 
-              <div className="space-y-4 relative z-10 pt-0.5">
+              <div className="space-y-4 relative z-10">
                   {/* 1. Nama Kebiasaan & Waktu Menuju Jam 12 Malam */}
                   <div className="space-y-1">
                     <div className="flex items-start justify-between gap-3">
@@ -514,10 +514,10 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
 
                           {/* Waktu Hitung Mundur Jam:Menit:Detik Berwarna */}
                           <div 
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border shadow-xs"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border shadow-xs"
                             style={{
-                              borderColor: `${habitColor}40`,
-                              backgroundColor: isLight ? `${habitColor}10` : `${habitColor}20`,
+                              borderColor: `${habitColor}45`,
+                              backgroundColor: isLight ? `${habitColor}14` : `${habitColor}24`,
                             }}
                           >
                             <Clock className="w-4 h-4 shrink-0" style={{ color: habitColor }} />
@@ -616,10 +616,10 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
                         </span>
                       </div>
                       <span 
-                        className="text-xs font-mono font-black px-2.5 py-0.5 rounded-full border shadow-2xs"
+                        className="text-xs font-mono font-black px-2.5 py-0.5 rounded-lg border shadow-2xs"
                         style={{
-                          backgroundColor: isLight ? `${habitColor}14` : `${habitColor}25`,
-                          borderColor: `${habitColor}50`,
+                          backgroundColor: isLight ? `${habitColor}16` : `${habitColor}28`,
+                          borderColor: `${habitColor}55`,
                           color: isLight ? '#0f172a' : '#ffffff',
                         }}
                       >
@@ -661,7 +661,13 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
                   </div>
 
                   {/* 3. Ceklis Mingguan (Dimulai Tepat dari Tanggal Dibuatnya Kebiasaan) */}
-                  <div className="space-y-2">
+                  <div
+                    className="space-y-2.5 rounded-xl p-3 sm:p-3.5 border"
+                    style={{
+                      borderColor: isLight ? `${habitColor}26` : `${habitColor}30`,
+                      backgroundColor: isLight ? `${habitColor}0A` : 'rgba(8, 13, 24, 0.42)',
+                    }}
+                  >
                     <div className="flex items-center justify-between">
                       <div className={`text-xs font-semibold ${isLight ? 'text-slate-600' : 'text-white/60'}`}>
                         <span>Ceklis Mingguan</span>
@@ -867,7 +873,7 @@ export const HabitTrackerCard: React.FC<HabitTrackerCardProps> = ({
                             : { type: 'spring', stiffness: 520, damping: 28 }
                         }
                         onClick={() => handleCompleteToday(habit.id)}
-                        className={`w-full py-2.5 px-4 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors select-none shadow-md will-change-transform ${
+                        className={`w-full py-2.5 px-4 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors select-none shadow-md will-change-transform ${
                           isDoneToday
                             ? 'border cursor-not-allowed opacity-90 shadow-2xs'
                             : 'cursor-pointer text-white'

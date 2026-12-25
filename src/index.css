@@ -4,9 +4,10 @@
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    background-color: #140C30;
+    background-color: #090D16;
     color: #ffffff;
     min-height: 100vh;
+    min-height: 100dvh;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }
@@ -253,11 +254,11 @@
 .dashboard-rise-5 { animation-delay: 375ms; }
 .dashboard-rise-6 { animation-delay: 450ms; }
 
-/* GPU-only Horizontal Slide-Left Page Transition (250ms, no blur) */
+/* GPU-only Horizontal Slide-Left Page Transition (620ms, calm silky glide, no blur) */
 @keyframes ascendPageSlideInRight {
   0% {
     transform: translate3d(100%, 0, 0);
-    opacity: 0.96;
+    opacity: 0.94;
   }
   100% {
     transform: translate3d(0, 0, 0);
@@ -277,22 +278,135 @@
 }
 
 .ascend-page-slide-in {
-  animation: ascendPageSlideInRight 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ascendPageSlideInRight 620ms cubic-bezier(0.32, 0.72, 0, 1) both;
   will-change: transform, opacity;
 }
 
 .ascend-page-slide-out {
-  animation: ascendPageSlideOutLeft 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ascendPageSlideOutLeft 620ms cubic-bezier(0.32, 0.72, 0, 1) both;
   will-change: transform, opacity;
 }
+
+/* GPU-only bidirectional swipe/nav slide transitions (320ms, crisp thumb feel) */
+@keyframes ascendPageSlideInLeft {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0.94;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes ascendPageSlideOutRight {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(32%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.ascend-nav-slide-in-right {
+  animation: ascendPageSlideInRight 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ascend-nav-slide-out-left {
+  animation: ascendPageSlideOutLeft 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ascend-nav-slide-in-left {
+  animation: ascendPageSlideInLeft 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ascend-nav-slide-out-right {
+  animation: ascendPageSlideOutRight 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Staggered content entrance that begins cleanly as the slide-in lands */
+.ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(n+2) {
+  animation: pageSectionRise 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(2) {
+  animation-delay: 540ms;
+}
+.ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(3) {
+  animation-delay: 620ms;
+}
+.ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(4) {
+  animation-delay: 700ms;
+}
+.ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(5) {
+  animation-delay: 780ms;
+}
+.ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(n+6) {
+  animation-delay: 850ms;
+}
+
+/* Immediate staggered reveal used right after a post-slide skeleton or dots loader completes */
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header) {
+  animation: pageSectionRise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(1) {
+  animation-delay: 0ms;
+}
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(2) {
+  animation-delay: 65ms;
+}
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(3) {
+  animation-delay: 130ms;
+}
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(4) {
+  animation-delay: 195ms;
+}
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(5) {
+  animation-delay: 255ms;
+}
+.ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(n+6) {
+  animation-delay: 310ms;
+}
+
+/* Three alternating bouncing dots loader (GPU transform + opacity only) */
+@keyframes ascendBounceDot {
+  0%, 80%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0.55;
+  }
+  40% {
+    transform: translate3d(0, -11px, 0) scale(1.08);
+    opacity: 1;
+  }
+}
+
+.ascend-bounce-dot {
+  animation: ascendBounceDot 760ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+.ascend-bounce-dot-1 { animation-delay: 0ms; }
+.ascend-bounce-dot-2 { animation-delay: 140ms; }
+.ascend-bounce-dot-3 { animation-delay: 280ms; }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-shimmer::after,
   .animate-shimmer-light::after,
   .page-rise-shell > *:first-child > *:not(.fixed):not([role="dialog"]):not(header),
+  .ascend-slide-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header):nth-child(n+2),
+  .ascend-post-loader-reveal > div > div > *:not(.fixed):not([role="dialog"]):not(header),
   .dashboard-rise-item,
   .ascend-page-slide-in,
-  .ascend-page-slide-out {
+  .ascend-page-slide-out,
+  .ascend-nav-slide-in-right,
+  .ascend-nav-slide-out-left,
+  .ascend-nav-slide-in-left,
+  .ascend-nav-slide-out-right,
+  .ascend-bounce-dot {
     animation: none;
     transform: none;
     opacity: 1;

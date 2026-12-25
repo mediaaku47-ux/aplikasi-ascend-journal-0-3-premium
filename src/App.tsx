@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { AnimatePresence, useReducedMotion } from 'motion/react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
 import { MainDashboard } from './components/MainDashboard';
 import { AppEntryChoiceModal } from './components/AppEntryChoiceModal';
@@ -12,7 +12,7 @@ import { User as SupabaseUser } from '@supabase/supabase-js';
 import { OnboardingFocus, UserProfile } from './types';
 import { initialUserProfile } from './data/initialData';
 import { getRealToday } from './utils/dateUtils';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Hand } from 'lucide-react';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   clearDevicePermissionsOnboardingPassed,
@@ -160,7 +160,29 @@ export default function App() {
   const [showEntryChoiceModal, setShowEntryChoiceModal] = useState<boolean>(openedViaInstallAction);
 
   const [pendingWelcomeToast, setPendingWelcomeToast] = useState<string | null>(null);
+  const [welcomeGreeting, setWelcomeGreeting] = useState<{ text: string; key: number } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const welcomeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (welcomeTimerRef.current !== null) {
+        window.clearTimeout(welcomeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showWelcomeGreeting = useCallback((msg: string) => {
+    if (welcomeTimerRef.current !== null) {
+      window.clearTimeout(welcomeTimerRef.current);
+      welcomeTimerRef.current = null;
+    }
+    setWelcomeGreeting({ text: msg, key: Date.now() });
+    welcomeTimerRef.current = window.setTimeout(() => {
+      setWelcomeGreeting(null);
+      welcomeTimerRef.current = null;
+    }, 3400);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -341,11 +363,11 @@ export default function App() {
         const msg = welcomeText || pendingWelcomeToast;
         if (msg) {
           setPendingWelcomeToast(null);
-          showToast(msg);
+          showWelcomeGreeting(msg);
         }
       }
     },
-    [currentProfile, currentUser, pendingForceOnboarding, pendingWelcomeToast, showToast]
+    [currentProfile, currentUser, pendingForceOnboarding, pendingWelcomeToast, showWelcomeGreeting]
   );
 
   // Callback setelah pengguna berhasil Login atau Daftar akun dari form
@@ -552,6 +574,48 @@ export default function App() {
         onClose={() => completeEntryAndOpenDashboard()}
         autoPromptInstall={openedViaInstallAction}
       />
+
+      {/* Ucapan Selamat Datang: muncul dari bawah, ikon tangan menyapa, lalu turun menghilang */}
+      <AnimatePresence>
+        {welcomeGreeting && (
+          <div className="fixed bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:bottom-7 inset-x-4 flex justify-center pointer-events-none z-[120]">
+            <motion.div
+              key={welcomeGreeting.key}
+              role="status"
+              aria-live="polite"
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 56, scale: 0.96 }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 64, scale: 0.96 }}
+              transition={{
+                duration: prefersReducedMotion ? 0.16 : 0.42,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="will-change-transform bg-[#0F1B2E] border border-amber-400/35 text-white px-4 py-3 rounded-2xl shadow-[0_14px_36px_-10px_rgba(0,0,0,0.68),0_0_20px_-8px_rgba(251,191,36,0.35)] flex items-center gap-3 max-w-sm"
+            >
+              <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0">
+                <motion.span
+                  className="inline-flex items-center justify-center origin-[70%_80%] will-change-transform"
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : { rotate: [0, 20, -14, 20, -10, 14, 0] }
+                  }
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 1.35, ease: 'easeInOut', repeat: 1, delay: 0.18 }
+                  }
+                >
+                  <Hand className="w-5 h-5 stroke-[2.2]" />
+                </motion.span>
+              </div>
+              <span className="text-sm font-bold text-slate-50 leading-snug break-words">
+                {welcomeGreeting.text}
+              </span>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Floating Global Toast Notification */}
       {toastMessage && (

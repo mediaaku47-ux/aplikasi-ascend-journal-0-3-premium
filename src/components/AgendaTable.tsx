@@ -388,7 +388,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
       {/* MODE 1: CEKLIS HARIAN (MOBILE TOUCH-OPTIMIZED - NO OVERLAPPING COLUMNS) */}
       {/* ========================================================================= */}
       {viewMode === 'daily' && (
-        <div className="space-y-4 relative z-10">
+        <div className={`space-y-4 relative ${openMenuTaskId ? 'z-30' : 'z-10'}`}>
           {/* Kontrol Navigasi Hari, Pencarian & Tampilan (Terbuka Tanpa Kartu Besar) */}
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -681,124 +681,64 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                     <div
                       className={`relative flex-1 min-w-0 p-3 sm:px-4 sm:py-3.5 rounded-2xl border transition-[border-color,background-color] duration-150 motion-reduce:transition-none flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3.5 ${cardSurfaceClass}`}
                     >
-                      {/* Kiri/Atas: Judul, Badge & Ringkasan Konsistensi */}
+                      {/* Kiri/Atas: Judul & Skor Konsistensi (kapsul kotak) */}
                       <div className="min-w-0 w-full sm:flex-1">
-                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
+                            <span
+                              className={`text-[15px] sm:text-base font-bold leading-snug break-words ${
+                                isDone
+                                  ? isLight
+                                    ? 'line-through text-slate-500'
+                                    : 'line-through text-slate-400'
+                                  : isMissed
+                                  ? isLight
+                                    ? 'line-through text-rose-700'
+                                    : 'line-through text-rose-300/75'
+                                  : isLight
+                                  ? 'text-slate-900'
+                                  : 'text-slate-50'
+                              }`}
+                            >
+                              {task.title}
+                            </span>
+
+                            {task.category && (
+                              <span
+                                className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap ${
+                                  isLight
+                                    ? 'bg-slate-100 text-slate-600'
+                                    : 'bg-slate-800/90 text-slate-300'
+                                }`}
+                              >
+                                {task.category}
+                              </span>
+                            )}
+                          </div>
+
                           <span
-                            className={`text-[13px] sm:text-sm font-bold leading-snug break-words ${
-                              isDone
+                            title={`Skor konsistensi: ${consistency}%`}
+                            aria-label={`Skor konsistensi ${consistency} persen`}
+                            className={`shrink-0 inline-flex items-center justify-center min-w-[44px] px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums leading-none whitespace-nowrap ${
+                              consistency >= 90
                                 ? isLight
-                                  ? 'line-through text-slate-500'
-                                  : 'line-through text-slate-400'
-                                : isMissed
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300/85'
+                                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : consistency >= 60
                                 ? isLight
-                                  ? 'line-through text-rose-700'
-                                  : 'line-through text-rose-300/75'
+                                  ? 'bg-sky-50 text-sky-700 border-sky-300/85'
+                                  : 'bg-sky-500/15 text-sky-300 border-sky-500/40'
                                 : isLight
-                                ? 'text-slate-900'
-                                : 'text-slate-50'
+                                ? 'bg-rose-50 text-rose-700 border-rose-300/85'
+                                : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
                             }`}
                           >
-                            {task.title}
-                          </span>
-
-                          {task.flagged && (
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
-                                isLight
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200/90'
-                                  : 'bg-rose-500/15 text-rose-300 border-rose-400/35'
-                              }`}
-                            >
-                              <Flag className="w-2.5 h-2.5 fill-current" />
-                              <span>Prioritas</span>
-                            </span>
-                          )}
-
-                          {task.category && (
-                            <span
-                              className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap ${
-                                isLight
-                                  ? 'bg-slate-100 text-slate-600'
-                                  : 'bg-slate-800/90 text-slate-300'
-                              }`}
-                            >
-                              {task.category}
-                            </span>
-                          )}
-
-                          {locked && (
-                            <span
-                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
-                                isLight
-                                  ? 'bg-slate-100 text-slate-700 border-slate-300/90'
-                                  : 'bg-slate-800 text-slate-200 border-slate-600/80'
-                              }`}
-                              title="Sudah tersimpan di database dan terkunci"
-                            >
-                              <Lock className="w-2.5 h-2.5" />
-                              <span>Terkunci</span>
-                            </span>
-                          )}
-
-                          {pending && (
-                            <span
-                              className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
-                                isLight
-                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                  : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
-                              }`}
-                            >
-                              <span>Belum disimpan</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div
-                          className={`flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] font-semibold ${
-                            isLight ? 'text-slate-600' : 'text-slate-400'
-                          }`}
-                        >
-                          <span
-                            className={
-                              isDone
-                                ? isLight
-                                  ? 'text-emerald-700 font-bold'
-                                  : 'text-emerald-400 font-semibold'
-                                : isMissed
-                                ? isLight
-                                  ? 'text-rose-700 font-bold'
-                                  : 'text-rose-400 font-semibold'
-                                : ''
-                            }
-                          >
-                            {isDone
-                              ? locked
-                                ? 'Selesai · Tersimpan'
-                                : 'Selesai (klik Simpan)'
-                              : isMissed
-                              ? locked
-                                ? 'Melewati · Tersimpan'
-                                : 'Melewati (klik Simpan)'
-                              : 'Belum diisi'}
-                          </span>
-                          <span aria-hidden="true" className="opacity-50">
-                            ·
-                          </span>
-                          <span className="tabular-nums">
-                            Konsistensi:{' '}
-                            <strong
-                              className={
-                                isLight ? 'text-slate-900 font-bold' : 'text-slate-100 font-bold'
-                              }
-                            >
-                              {consistency}%
-                            </strong>
+                            {consistency}%
                           </span>
                         </div>
                       </div>
 
-                      {/* Kanan/Bawah: Tombol Selesai, Melewati, Prioritas & Menu Titik Tiga */}
+                      {/* Kanan/Bawah: Tombol Selesai, Melewati & Menu Titik Tiga */}
                       <div
                         className={`flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 shrink-0 ${
                           isLight ? 'border-slate-200/80' : 'border-slate-700/60'
@@ -809,7 +749,12 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                             type="button"
                             disabled={locked}
                             onClick={() => handleCellClick(task.id, selectedDay)}
-                            className={`px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] sm:text-xs font-bold border whitespace-nowrap shrink-0 flex items-center gap-1.5 will-change-transform transition-[transform,opacity,background-color,border-color] duration-150 motion-reduce:transition-none ${
+                            aria-label={
+                              locked
+                                ? `Selesai (terkunci): ${task.title}`
+                                : `Tandai selesai: ${task.title}`
+                            }
+                            className={`w-[36px] h-[36px] rounded-lg border shrink-0 flex items-center justify-center will-change-transform transition-[transform,opacity,background-color,border-color] duration-150 motion-reduce:transition-none ${
                               locked
                                 ? isDone
                                   ? 'bg-emerald-600 border-emerald-500 text-white cursor-not-allowed opacity-90'
@@ -829,18 +774,22 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                             }
                           >
                             {locked && isDone ? (
-                              <Lock className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                              <Lock className="w-4 h-4 stroke-[2.5] shrink-0" />
                             ) : (
-                              <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                              <Check className="w-4 h-4 stroke-[2.75] shrink-0" />
                             )}
-                            <span>Selesai</span>
                           </button>
 
                           <button
                             type="button"
                             disabled={locked}
                             onClick={() => handleToggleMissed(task.id, selectedDay)}
-                            className={`px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] sm:text-xs font-bold border whitespace-nowrap shrink-0 flex items-center gap-1.5 will-change-transform transition-[transform,opacity,background-color,border-color] duration-150 motion-reduce:transition-none ${
+                            aria-label={
+                              locked
+                                ? `Melewati (terkunci): ${task.title}`
+                                : `Tandai melewati: ${task.title}`
+                            }
+                            className={`w-[36px] h-[36px] rounded-lg border shrink-0 flex items-center justify-center will-change-transform transition-[transform,opacity,background-color,border-color] duration-150 motion-reduce:transition-none ${
                               locked
                                 ? isMissed
                                   ? 'bg-rose-600 border-rose-500 text-white cursor-not-allowed opacity-90'
@@ -860,42 +809,17 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                             }
                           >
                             {locked && isMissed ? (
-                              <Lock className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                              <Lock className="w-4 h-4 stroke-[2.5] shrink-0" />
                             ) : (
-                              <X className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                              <X className="w-4 h-4 stroke-[2.75] shrink-0" />
                             )}
-                            <span>Melewati</span>
                           </button>
                         </div>
 
                         <div
                           ref={isMenuOpen ? menuContainerRef : null}
-                          className="relative flex items-center gap-0.5 shrink-0"
+                          className="relative flex items-center shrink-0"
                         >
-                          <button
-                            type="button"
-                            onClick={() => handleToggleFlag(task.id)}
-                            aria-label={
-                              task.flagged
-                                ? `Hapus prioritas ${task.title}`
-                                : `Tandai prioritas ${task.title}`
-                            }
-                            className={`p-2 min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center will-change-transform transition-[transform,background-color,color] duration-150 motion-reduce:transition-none cursor-pointer active:scale-[0.94] ${
-                              task.flagged
-                                ? 'text-rose-500 hover:bg-rose-500/10'
-                                : isLight
-                                ? 'text-slate-400 hover:text-rose-500 hover:bg-slate-100'
-                                : 'text-slate-400 hover:text-rose-300 hover:bg-slate-800/80'
-                            }`}
-                            title={task.flagged ? 'Hapus Prioritas' : 'Tandai Prioritas'}
-                          >
-                            <Flag
-                              className={`w-3.5 h-3.5 ${
-                                task.flagged ? 'fill-rose-500 text-rose-500' : ''
-                              }`}
-                            />
-                          </button>
-
                           <button
                             type="button"
                             onClick={() => {
@@ -905,7 +829,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                             aria-label={`Opsi untuk agenda ${task.title}`}
                             aria-haspopup="menu"
                             aria-expanded={isMenuOpen}
-                            title="Opsi Agenda (Edit & Hapus)"
+                            title="Opsi Agenda (Status, Prioritas, Edit & Hapus)"
                             className={`p-2 min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center will-change-transform transition-[transform,background-color,color] duration-150 motion-reduce:transition-none cursor-pointer active:scale-[0.94] ${
                               isMenuOpen
                                 ? isLight
@@ -923,12 +847,113 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
                             <div
                               role="menu"
                               aria-label={`Menu opsi ${task.title}`}
-                              className={`absolute right-0 top-full mt-1.5 w-48 rounded-2xl border p-1.5 shadow-xl z-40 ${
+                              className={`absolute right-0 ${
+                                isLast && tasks.length > 1 ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+                              } w-52 rounded-2xl border p-1.5 shadow-xl z-50 ${
                                 isLight
                                   ? 'bg-white border-slate-200 text-slate-800'
                                   : 'bg-[#0F172A] border-slate-700 text-slate-100'
                               }`}
                             >
+                              {/* Ringkasan Status & Label */}
+                              <div
+                                className={`px-2.5 py-2 mb-1 border-b space-y-1.5 ${
+                                  isLight ? 'border-slate-200/80' : 'border-slate-700/70'
+                                }`}
+                              >
+                                <div
+                                  className={`text-[11px] font-semibold ${
+                                    isDone
+                                      ? isLight
+                                        ? 'text-emerald-700'
+                                        : 'text-emerald-400'
+                                      : isMissed
+                                      ? isLight
+                                        ? 'text-rose-700'
+                                        : 'text-rose-400'
+                                      : isLight
+                                      ? 'text-slate-600'
+                                      : 'text-slate-300'
+                                  }`}
+                                >
+                                  {isDone
+                                    ? locked
+                                      ? 'Selesai · Tersimpan'
+                                      : 'Selesai (klik Simpan)'
+                                    : isMissed
+                                    ? locked
+                                      ? 'Melewati · Tersimpan'
+                                      : 'Melewati (klik Simpan)'
+                                    : 'Belum diisi'}
+                                </div>
+
+                                {(task.flagged || locked || pending) && (
+                                  <div className="flex items-center flex-wrap gap-1">
+                                    {task.flagged && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                                          isLight
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200/90'
+                                            : 'bg-rose-500/15 text-rose-300 border-rose-400/35'
+                                        }`}
+                                      >
+                                        <Flag className="w-2.5 h-2.5 fill-current" />
+                                        <span>Prioritas</span>
+                                      </span>
+                                    )}
+                                    {locked && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                                          isLight
+                                            ? 'bg-slate-100 text-slate-700 border-slate-300/90'
+                                            : 'bg-slate-800 text-slate-200 border-slate-600/80'
+                                        }`}
+                                      >
+                                        <Lock className="w-2.5 h-2.5" />
+                                        <span>Terkunci</span>
+                                      </span>
+                                    )}
+                                    {pending && (
+                                      <span
+                                        className={`inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                                          isLight
+                                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                            : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+                                        }`}
+                                      >
+                                        <span>Belum disimpan</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuTaskId(null);
+                                  setConfirmDeleteTaskId(null);
+                                  void handleToggleFlag(task.id);
+                                }}
+                                className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                                  task.flagged
+                                    ? isLight
+                                      ? 'text-rose-600 hover:bg-rose-50'
+                                      : 'text-rose-300 hover:bg-rose-500/15'
+                                    : isLight
+                                    ? 'hover:bg-slate-100 text-slate-700'
+                                    : 'hover:bg-slate-800 text-slate-200'
+                                }`}
+                              >
+                                <Flag
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    task.flagged ? 'fill-current' : ''
+                                  }`}
+                                />
+                                <span>{task.flagged ? 'Hapus Prioritas' : 'Tandai Prioritas'}</span>
+                              </button>
+
                               <button
                                 type="button"
                                 role="menuitem"
@@ -1308,7 +1333,7 @@ export const AgendaTable: React.FC<AgendaTableProps> = ({
       {/* TANDA / BAR SIMPAN DI BAGIAN BAWAH (MUNCUL SAAT ADA CEKLIS BARU)         */}
       {/* ========================================================================= */}
       {(pendingCount > 0 || saveError) && (
-        <div className="mt-5 relative z-10 space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200">
+        <div className="mt-5 relative z-0 space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-200">
           {saveError && (
             <div className={`p-3 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
               isLight ? 'bg-rose-50 border-rose-300 text-rose-800' : 'bg-rose-500/15 border-rose-500/40 text-rose-200'

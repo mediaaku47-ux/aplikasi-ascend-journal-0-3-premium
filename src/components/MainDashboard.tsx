@@ -6,7 +6,7 @@ import { LevelRoadmapModal } from './LevelRoadmapModal';
 import { MobileDashboardHero } from './MobileDashboardHero';
 import { AscendDesktopDashboard } from './AscendDesktopDashboard';
 import { GlobalSearchBar } from './GlobalSearchBar';
-import { PageTransitionSkeleton } from './PageTransitionSkeleton';
+import { PageTransitionSkeleton, BouncingDotsLoader } from './PageTransitionSkeleton';
 import { AdminAnnouncementsModal } from './AdminAnnouncementsModal';
 import { HomeOnboardingTour } from './HomeOnboardingTour';
 import { dbService, subscribeToRealtimeSync, CloudFullData, isValidSupabaseUserId } from '../lib/supabaseService';
@@ -118,7 +118,40 @@ const SLIDE_LEFT_FEATURE_TABS: ReadonlySet<NavTab> = new Set<NavTab>([
   'archive',
   'calendar',
 ]);
-const SLIDE_TRANSITION_DURATION_MS = 250;
+const SLIDE_TRANSITION_DURATION_MS = 620;
+const SKELETON_POST_SLIDE_TABS: ReadonlySet<NavTab> = new Set<NavTab>([
+  'agenda',
+  'progress',
+  'notes',
+  'archive',
+  'calendar',
+]);
+const DOTS_POST_SLIDE_TABS: ReadonlySet<NavTab> = new Set<NavTab>([
+  'finance',
+  'targets',
+]);
+const POST_SLIDE_SKELETON_MS = 950;
+const POST_SLIDE_DOTS_MS = 1100;
+const PRIMARY_SWIPE_TABS: readonly NavTab[] = ['dashboard', 'notifications', 'settings', 'profile'];
+const NAV_SLIDE_DURATION_MS = 320;
+
+const shouldIgnoreSwipeTarget = (target: EventTarget | null, boundary: HTMLElement | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [data-no-swipe]')
+  ) {
+    return true;
+  }
+  let el: HTMLElement | null = target;
+  while (el && el !== boundary) {
+    if (el.scrollWidth > el.clientWidth + 4) {
+      const ox = window.getComputedStyle(el).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+};
 
 interface MainDashboardProps {
   currentUser: SupabaseUser;
@@ -231,13 +264,29 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const [slideTransition, setSlideTransition] = useState<{
     fromTab: NavTab | null;
     id: number;
-  }>({ fromTab: null, id: 0 });
+    direction: 'left' | 'right';
+    speed: 'feature' | 'nav';
+  }>({ fromTab: null, id: 0, direction: 'left', speed: 'feature' });
+  const [postSlideLoadingTab, setPostSlideLoadingTab] = useState<NavTab | null>(null);
+  const [dragOffsetX, setDragOffsetX] = useState<number>(0);
+  const swipeGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    lockedAxis: 'x' | 'y' | null;
+  } | null>(null);
+  const mainViewportRef = useRef<HTMLElement | null>(null);
   const slideTimerRef = useRef<number | null>(null);
+  const postSlideLoadTimerRef = useRef<number | null>(null);
 
   const clearSlideTimer = () => {
     if (slideTimerRef.current !== null) {
       window.clearTimeout(slideTimerRef.current);
       slideTimerRef.current = null;
+    }
+    if (postSlideLoadTimerRef.current !== null) {
+      window.clearTimeout(postSlideLoadTimerRef.current);
+      postSlideLoadTimerRef.current = null;
     }
   };
 
@@ -248,11 +297,12 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   }, []);
 
   useEffect(() => {
-    if (prefersReducedMotion && slideTransition.fromTab !== null) {
+    if (prefersReducedMotion && (slideTransition.fromTab !== null || postSlideLoadingTab !== null)) {
       clearSlideTimer();
       setSlideTransition((prev) => ({ ...prev, fromTab: null }));
+      setPostSlideLoadingTab(null);
     }
-  }, [prefersReducedMotion, slideTransition.fromTab]);
+  }, [prefersReducedMotion, slideTransition.fromTab, postSlideLoadingTab]);
 
   useEffect(() => {
     if (activeTab !== 'notes' && isNoteSheetOpen) {
@@ -550,14 +600,42 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   const [isLoadingFromSupabase, setIsLoadingFromSupabase] = useState<boolean>(() => isValidSupabaseUserId(currentUser?.id));
 
   useEffect(() => {
-    if (prefersReducedMotion || isInitialEntryLoading || isLoadingFromSupabase) {
+    if (
+      prefersReducedMotion ||
+      isInitialEntryLoading ||
+      isLoadingFromSupabase ||
+      postSlideLoadingTab !== null
+    ) {
       return;
     }
+    const revealDuration =
+      SKELETON_POST_SLIDE_TABS.has(activeTab) || DOTS_POST_SLIDE_TABS.has(activeTab)
+        ? 820
+        : 1450;
     const timer = window.setTimeout(() => {
       setSettledTab(activeTab);
-    }, 980);
+    }, revealDuration);
     return () => window.clearTimeout(timer);
-  }, [activeTab, prefersReducedMotion, isInitialEntryLoading, isLoadingFromSupabase]);
+  }, [activeTab, prefersReducedMotion, isInitialEntryLoading, isLoadingFromSupabase, postSlideLoadingTab]);
+
+  const isPostSlideLoaderTab =
+    SKELETON_POST_SLIDE_TABS.has(activeTab) || DOTS_POST_SLIDE_TABS.has(activeTab);
+
+  const isPostLoaderRevealing =
+    !prefersReducedMotion &&
+    isPostSlideLoaderTab &&
+    !isInitialEntryLoading &&
+    !isLoadingFromSupabase &&
+    postSlideLoadingTab !== activeTab &&
+    settledTab !== activeTab;
+
+  const isSlideContentRevealing =
+    !prefersReducedMotion &&
+    SLIDE_LEFT_FEATURE_TABS.has(activeTab) &&
+    !isPostSlideLoaderTab &&
+    !isInitialEntryLoading &&
+    !isLoadingFromSupabase &&
+    settledTab !== activeTab;
 
   const isPageRiseStaggering =
     !prefersReducedMotion &&
@@ -1574,7 +1652,11 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       return;
     }
-    if (tab === 'dashboard' && activeTab !== 'dashboard') {
+    const prevSwipeIdx = PRIMARY_SWIPE_TABS.indexOf(activeTab);
+    const nextSwipeIdx = PRIMARY_SWIPE_TABS.indexOf(tab);
+    const isPrimaryHorizontalSwitch = prevSwipeIdx !== -1 && nextSwipeIdx !== -1;
+
+    if (tab === 'dashboard' && activeTab !== 'dashboard' && !isPrimaryHorizontalSwitch) {
       setReturningToDashboard(true);
       setReturningFromTargets(activeTab === 'targets');
     } else {
@@ -1582,19 +1664,154 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       if (returningFromTargets) setReturningFromTargets(false);
     }
     clearSlideTimer();
+    setDragOffsetX(0);
     const shouldSlideLeft = !prefersReducedMotion && SLIDE_LEFT_FEATURE_TABS.has(tab);
     if (shouldSlideLeft) {
       const previousTab = activeTab;
-      setSlideTransition((prev) => ({ fromTab: previousTab, id: prev.id + 1 }));
+      const needsSkeleton = SKELETON_POST_SLIDE_TABS.has(tab);
+      const needsDots = DOTS_POST_SLIDE_TABS.has(tab);
+      setSettledTab(null);
+      setPostSlideLoadingTab(needsSkeleton || needsDots ? tab : null);
+      setSlideTransition((prev) => ({
+        fromTab: previousTab,
+        id: prev.id + 1,
+        direction: 'left',
+        speed: 'feature',
+      }));
       slideTimerRef.current = window.setTimeout(() => {
         slideTimerRef.current = null;
         setSlideTransition((prev) => ({ ...prev, fromTab: null }));
-      }, SLIDE_TRANSITION_DURATION_MS + 25);
+      }, SLIDE_TRANSITION_DURATION_MS + 40);
+      if (needsSkeleton || needsDots) {
+        const extraMs = needsDots ? POST_SLIDE_DOTS_MS : POST_SLIDE_SKELETON_MS;
+        postSlideLoadTimerRef.current = window.setTimeout(() => {
+          postSlideLoadTimerRef.current = null;
+          setPostSlideLoadingTab(null);
+        }, SLIDE_TRANSITION_DURATION_MS + extraMs);
+      }
+    } else if (!prefersReducedMotion && isPrimaryHorizontalSwitch) {
+      const previousTab = activeTab;
+      const direction: 'left' | 'right' = nextSwipeIdx > prevSwipeIdx ? 'left' : 'right';
+      setPostSlideLoadingTab(null);
+      setSlideTransition((prev) => ({
+        fromTab: previousTab,
+        id: prev.id + 1,
+        direction,
+        speed: 'nav',
+      }));
+      slideTimerRef.current = window.setTimeout(() => {
+        slideTimerRef.current = null;
+        setSlideTransition((prev) => ({ ...prev, fromTab: null }));
+      }, NAV_SLIDE_DURATION_MS + 30);
     } else {
+      setPostSlideLoadingTab(null);
       setSlideTransition((prev) => (prev.fromTab === null ? prev : { ...prev, fromTab: null }));
     }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const isAnySwipeBlockingModalOpen =
+    isInitialEntryLoading ||
+    isLoadingFromSupabase ||
+    isNoteSheetOpen ||
+    isNewEntryOpen ||
+    isSettingsOpen ||
+    isProfileModalOpen ||
+    isFeedbackModalOpen ||
+    isSyncModalOpen ||
+    isInstallModalOpen ||
+    isHelpOpen ||
+    isResetModalOpen ||
+    isCloseMonthModalOpen ||
+    isRoadmapModalOpen ||
+    isSupabaseModalOpen ||
+    isAnnouncementsAdminOpen;
+
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1 || isAnySwipeBlockingModalOpen) {
+      swipeGestureRef.current = null;
+      return;
+    }
+    if (!PRIMARY_SWIPE_TABS.includes(activeTab)) {
+      swipeGestureRef.current = null;
+      return;
+    }
+    if (shouldIgnoreSwipeTarget(e.target, mainViewportRef.current)) {
+      swipeGestureRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    swipeGestureRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: Date.now(),
+      lockedAxis: null,
+    };
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const gesture = swipeGestureRef.current;
+    if (!gesture || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - gesture.startX;
+    const dy = touch.clientY - gesture.startY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    if (gesture.lockedAxis === null) {
+      if (Math.max(absX, absY) < 10) return;
+      if (absY >= absX * 1.15) {
+        gesture.lockedAxis = 'y';
+        return;
+      }
+      if (absX > absY * 1.15) {
+        gesture.lockedAxis = 'x';
+      } else {
+        return;
+      }
+    }
+
+    if (gesture.lockedAxis !== 'x' || prefersReducedMotion) return;
+
+    const currentIdx = PRIMARY_SWIPE_TABS.indexOf(activeTab);
+    const atLeftEdge = currentIdx <= 0 && dx > 0;
+    const atRightEdge = currentIdx >= PRIMARY_SWIPE_TABS.length - 1 && dx < 0;
+    const damped =
+      atLeftEdge || atRightEdge
+        ? Math.max(-28, Math.min(28, dx * 0.22))
+        : Math.max(-96, Math.min(96, dx * 0.55));
+    setDragOffsetX(damped);
+  };
+
+  const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const gesture = swipeGestureRef.current;
+    swipeGestureRef.current = null;
+    if (dragOffsetX !== 0) setDragOffsetX(0);
+    if (!gesture || gesture.lockedAxis !== 'x' || e.changedTouches.length === 0) return;
+
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - gesture.startX;
+    const elapsed = Math.max(1, Date.now() - gesture.startTime);
+    const velocity = Math.abs(dx) / elapsed;
+
+    const didSwipe = Math.abs(dx) >= 58 || (Math.abs(dx) >= 32 && velocity >= 0.36);
+    if (!didSwipe) return;
+
+    const currentIdx = PRIMARY_SWIPE_TABS.indexOf(activeTab);
+    if (currentIdx === -1) return;
+
+    // Geser kiri (dx < 0) -> tab kanan (Beranda -> Notifikasi -> Pengaturan -> Profil)
+    // Geser kanan (dx > 0) -> tab kiri (Profil -> Pengaturan -> Notifikasi -> Beranda)
+    const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+    if (nextIdx >= 0 && nextIdx < PRIMARY_SWIPE_TABS.length) {
+      handleTabChange(PRIMARY_SWIPE_TABS[nextIdx]);
+    }
+  };
+
+  const handleMainTouchCancel = () => {
+    swipeGestureRef.current = null;
+    if (dragOffsetX !== 0) setDragOffsetX(0);
   };
 
   const handleAddTask = async (newTask: Task): Promise<void> => {
@@ -2552,7 +2769,14 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
 
         {/* Main Content Viewport */}
         <LayoutGroup id="ascend-page-layout">
-          <main className="relative flex-grow w-full overflow-x-clip">
+          <main
+            ref={mainViewportRef}
+            onTouchStart={handleMainTouchStart}
+            onTouchMove={handleMainTouchMove}
+            onTouchEnd={handleMainTouchEnd}
+            onTouchCancel={handleMainTouchCancel}
+            className="relative flex-grow w-full overflow-x-clip"
+          >
             {(() => {
               const isSliding =
                 !prefersReducedMotion &&
@@ -2560,9 +2784,25 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                 slideTransition.fromTab !== activeTab;
               const slideCanvasBg = theme === 'light' ? 'bg-white' : 'bg-[#090D16]';
               const slideEdgeShadow =
-                theme === 'light'
+                slideTransition.direction === 'right'
+                  ? theme === 'light'
+                    ? 'shadow-[14px_0_32px_-12px_rgba(2,6,23,0.18)]'
+                    : 'shadow-[16px_0_36px_-12px_rgba(0,0,0,0.58)]'
+                  : theme === 'light'
                   ? 'shadow-[-14px_0_32px_-12px_rgba(2,6,23,0.18)]'
                   : 'shadow-[-16px_0_36px_-12px_rgba(0,0,0,0.58)]';
+              const slideInClass =
+                slideTransition.speed === 'nav'
+                  ? slideTransition.direction === 'right'
+                    ? 'ascend-nav-slide-in-left'
+                    : 'ascend-nav-slide-in-right'
+                  : 'ascend-page-slide-in';
+              const slideOutClass =
+                slideTransition.speed === 'nav'
+                  ? slideTransition.direction === 'right'
+                    ? 'ascend-nav-slide-out-right'
+                    : 'ascend-nav-slide-out-left'
+                  : 'ascend-page-slide-out';
 
               const getTabWrapperClassName = (tab: NavTab): string => {
                 if (tab === 'dashboard') return 'w-full p-0';
@@ -2579,7 +2819,29 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                 if (isInitialEntryLoading || isLoadingFromSupabase) {
                   return (
                     <div className="w-full">
-                      <PageTransitionSkeleton tab={tab} theme={theme} />
+                      {DOTS_POST_SLIDE_TABS.has(tab) ? (
+                        <BouncingDotsLoader
+                          theme={theme}
+                          label={tab === 'finance' ? 'Memuat Keuangan' : 'Memuat Target'}
+                        />
+                      ) : (
+                        <PageTransitionSkeleton tab={tab} theme={theme} />
+                      )}
+                    </div>
+                  );
+                }
+
+                if (tab === activeTab && postSlideLoadingTab === tab) {
+                  return (
+                    <div className="w-full">
+                      {DOTS_POST_SLIDE_TABS.has(tab) ? (
+                        <BouncingDotsLoader
+                          theme={theme}
+                          label={tab === 'finance' ? 'Memuat Keuangan' : 'Memuat Target'}
+                        />
+                      ) : (
+                        <PageTransitionSkeleton tab={tab} theme={theme} />
+                      )}
                     </div>
                   );
                 }
@@ -2952,16 +3214,27 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
                     <div
                       key={`slide-out-${slideTransition.id}-${slideTransition.fromTab}`}
                       aria-hidden="true"
-                      className={`${getTabWrapperClassName(slideTransition.fromTab)} absolute inset-x-0 top-0 z-0 pointer-events-none select-none ascend-page-slide-out ${slideCanvasBg}`}
+                      className={`${getTabWrapperClassName(slideTransition.fromTab)} absolute inset-x-0 top-0 z-0 pointer-events-none select-none ${slideOutClass} ${slideCanvasBg}`}
                     >
                       {renderTabContent(slideTransition.fromTab)}
                     </div>
                   )}
                   <div
                     key={`tab-view-${activeTab}`}
+                    style={
+                      dragOffsetX !== 0
+                        ? { transform: `translate3d(${dragOffsetX}px, 0, 0)` }
+                        : undefined
+                    }
                     className={`${getTabWrapperClassName(activeTab)} ${
                       isSliding
-                        ? `relative z-10 ascend-page-slide-in ${slideCanvasBg} ${slideEdgeShadow}`
+                        ? `relative z-10 ${slideInClass} ${slideCanvasBg} ${slideEdgeShadow}`
+                        : ''
+                    } ${
+                      isPostLoaderRevealing
+                        ? 'ascend-post-loader-reveal'
+                        : isSlideContentRevealing
+                        ? 'ascend-slide-reveal'
                         : ''
                     }`}
                   >

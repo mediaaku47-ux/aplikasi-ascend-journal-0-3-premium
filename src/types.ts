@@ -55,6 +55,9 @@ export interface RichNoteSegment {
   italic?: boolean;
   underline?: boolean;
   color?: string;
+  highlight?: string;
+  fontSize?: NoteFontSize;
+  fontFamily?: NoteFontFamily;
 }
 
 export interface QuickNote {

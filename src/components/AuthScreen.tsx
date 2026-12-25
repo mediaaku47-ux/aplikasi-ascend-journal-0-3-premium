@@ -433,7 +433,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               setTimeout(resolve, prefersReducedMotion ? 350 : 880)
             );
             if (!isMountedRef.current) return;
-            showToast(`Akun berhasil dibuat! Selamat datang, ${fullName || res.user.email}.`);
+            showToast('Akun berhasil dibuat!');
             onAuthSuccess(res.user, profile, { isNewUser: true });
           } else {
             if (!isMountedRef.current) return;

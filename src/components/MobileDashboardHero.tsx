@@ -113,8 +113,6 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
 }) => {
   const [isBalanceHidden, setIsBalanceHidden] = useState(false);
   const [isTodayAgendaOpen, setIsTodayAgendaOpen] = useState(false);
-  const [launchingFeatureTab, setLaunchingFeatureTab] = useState<NavTab | null>(null);
-  const featureNavTimerRef = useRef<number | null>(null);
   const walletCardRef = useRef<HTMLElement | null>(null);
   const featuresSectionRef = useRef<HTMLElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
@@ -152,30 +150,6 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
   const todayIso = useMemo(() => toISODateString(realToday.date), [realToday.year, realToday.monthIndex, realToday.day]);
   const currentDay = userProfile.selectedDay || realToday.day;
   const isLight = theme === 'light';
-
-  useEffect(() => {
-    return () => {
-      if (featureNavTimerRef.current !== null) {
-        window.clearTimeout(featureNavTimerRef.current);
-        featureNavTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleFeatureTap = (tab: NavTab) => {
-    if (launchingFeatureTab !== null) return;
-    if (prefersReducedMotion || tab === 'agenda') {
-      onNavigateToTab(tab);
-      return;
-    }
-
-    setLaunchingFeatureTab(tab);
-    featureNavTimerRef.current = window.setTimeout(() => {
-      featureNavTimerRef.current = null;
-      setLaunchingFeatureTab(null);
-      onNavigateToTab(tab);
-    }, 125);
-  };
 
   const mainFeatures = useMemo<
     Array<{ tab: NavTab; label: string; title: string; src: string; fallbackSrc?: string }>
@@ -903,140 +877,60 @@ export const MobileDashboardHero: React.FC<MobileDashboardHeroProps> = ({
         </div>
 
         {/* Grid Modul Fitur Utama: Grid 4 Kolom, proporsional agar seluruh 8 label rapi seragam */}
-        <div
-          className={`grid grid-cols-4 gap-x-2 sm:gap-x-3.5 gap-y-4 relative z-10 ${
-            launchingFeatureTab !== null ? 'pointer-events-none' : ''
-          }`}
-        >
-          {mainFeatures.map((feature) => {
-            const isLaunching = launchingFeatureTab === feature.tab;
-            return (
-              <motion.button
-                key={feature.tab}
-                type="button"
-                onClick={() => handleFeatureTap(feature.tab)}
-                aria-busy={isLaunching}
-                aria-disabled={launchingFeatureTab !== null}
-                whileHover={
-                  prefersReducedMotion || launchingFeatureTab !== null
-                    ? undefined
-                    : { y: -1 }
-                }
-                whileTap={
-                  prefersReducedMotion || launchingFeatureTab !== null
-                    ? undefined
-                    : { scale: 0.92 }
-                }
-                transition={
-                  prefersReducedMotion
-                    ? { duration: 0 }
-                    : { type: 'spring', stiffness: 650, damping: 28, mass: 0.55 }
-                }
-                className="flex flex-col items-center justify-start w-full cursor-pointer group select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 rounded-2xl"
-                title={feature.title}
+        <div className="grid grid-cols-4 gap-x-2 sm:gap-x-3.5 gap-y-4 relative z-10">
+          {mainFeatures.map((feature) => (
+            <button
+              key={feature.tab}
+              type="button"
+              onClick={() => onNavigateToTab(feature.tab)}
+              className="flex flex-col items-center justify-start w-full cursor-pointer group select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 rounded-2xl"
+              title={feature.title}
+            >
+              {/* Wadah Ikon: Ukuran lebih ringkas & rounded halus (56 × 56 px, rounded-2xl) */}
+              <div
+                style={{ width: '56px', height: '56px' }}
+                className={`relative w-[56px] h-[56px] rounded-2xl border flex items-center justify-center shrink-0 transition-[border-color,box-shadow] duration-150 ${
+                  isLight
+                    ? 'bg-white border-slate-200/80 shadow-[0_3px_10px_rgba(0,0,0,0.03)] group-hover:border-slate-300 group-hover:shadow-md'
+                    : 'bg-[#141F36] border-slate-700/60 shadow-[0_3px_10px_rgba(0,0,0,0.25)] group-hover:border-slate-600 group-hover:shadow-lg'
+                }`}
               >
-                {/* Wadah Ikon: Ukuran lebih ringkas & rounded halus (56 × 56 px, rounded-2xl) */}
-                <motion.div
-                  style={{ width: '56px', height: '56px' }}
-                  animate={
-                    prefersReducedMotion
-                      ? undefined
-                      : isLaunching
-                      ? { scale: [1, 1.13, 1.03], y: [0, -3, 0] }
-                      : { scale: 1, y: 0 }
-                  }
-                  whileHover={
-                    prefersReducedMotion || launchingFeatureTab !== null
-                      ? undefined
-                      : { scale: 1.05 }
-                  }
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0 }
-                      : isLaunching
-                      ? { duration: 0.13, times: [0, 0.52, 1], ease: [0.22, 1, 0.36, 1] }
-                      : { type: 'spring', stiffness: 520, damping: 26 }
-                  }
-                  className={`relative w-[56px] h-[56px] rounded-2xl border flex items-center justify-center shrink-0 will-change-transform transition-[border-color,box-shadow] duration-200 ${
-                    isLaunching
-                      ? isLight
-                        ? 'bg-white border-indigo-400/75 ring-2 ring-indigo-500/25 shadow-[0_8px_20px_rgba(99,102,241,0.2)]'
-                        : 'bg-[#172540] border-indigo-400/65 ring-2 ring-indigo-400/35 shadow-[0_8px_22px_rgba(99,102,241,0.34)]'
-                      : isLight
-                      ? 'bg-white border-slate-200/80 shadow-[0_3px_10px_rgba(0,0,0,0.03)] group-hover:border-slate-300 group-hover:shadow-md'
-                      : 'bg-[#141F36] border-slate-700/60 shadow-[0_3px_10px_rgba(0,0,0,0.25)] group-hover:border-slate-600 group-hover:shadow-lg'
-                  }`}
+                {/* Area Ikon: 44 × 44 px proporsional di tengah wadah */}
+                <div
+                  style={{ width: '44px', height: '44px' }}
+                  className="w-[44px] h-[44px] flex items-center justify-center relative overflow-hidden rounded-xl"
                 >
-                  {/* Kilau halus sesaat saat ikon ditekan */}
-                  {!prefersReducedMotion && (
-                    <motion.span
-                      aria-hidden="true"
-                      initial={false}
-                      animate={
-                        isLaunching
-                          ? { opacity: [0, 0.45, 0], scale: [0.85, 1.08, 1.15] }
-                          : { opacity: 0, scale: 0.85 }
-                      }
-                      transition={{ duration: 0.13, ease: 'easeOut' }}
-                      className={`pointer-events-none absolute inset-0 rounded-2xl ${
-                        isLight ? 'bg-indigo-400/20' : 'bg-indigo-400/25'
-                      }`}
-                    />
-                  )}
+                  <img
+                    src={feature.src}
+                    alt={feature.label}
+                    style={{ objectFit: 'contain', width: '44px', height: '44px' }}
+                    className="w-[44px] h-[44px] object-contain select-none pointer-events-none drop-shadow-sm"
+                    loading="eager"
+                    onError={
+                      feature.fallbackSrc
+                        ? (e) => {
+                            e.currentTarget.src = feature.fallbackSrc!;
+                          }
+                        : undefined
+                    }
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+              </div>
 
-                  {/* Area Ikon: 44 × 44 px proporsional di tengah wadah */}
-                  <div
-                    style={{ width: '44px', height: '44px' }}
-                    className="w-[44px] h-[44px] flex items-center justify-center relative overflow-hidden rounded-xl"
-                  >
-                    <motion.img
-                      src={feature.src}
-                      alt={feature.label}
-                      style={{ objectFit: 'contain', width: '44px', height: '44px' }}
-                      animate={
-                        prefersReducedMotion
-                          ? undefined
-                          : isLaunching
-                          ? { scale: [1, 1.12, 1.03] }
-                          : { scale: 1 }
-                      }
-                      transition={
-                        prefersReducedMotion
-                          ? { duration: 0 }
-                          : { duration: 0.13, times: [0, 0.52, 1], ease: [0.22, 1, 0.36, 1] }
-                      }
-                      className="w-[44px] h-[44px] object-contain select-none pointer-events-none drop-shadow-sm will-change-transform"
-                      loading="eager"
-                      onError={
-                        feature.fallbackSrc
-                          ? (e) => {
-                              e.currentTarget.src = feature.fallbackSrc!;
-                            }
-                          : undefined
-                      }
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                </motion.div>
-
-                {/* Nama Fitur */}
-                <span
-                  className={`mt-1.5 w-full text-center text-[10px] sm:text-[11px] leading-[1.25] font-semibold tracking-[-0.02em] whitespace-nowrap transition-colors duration-150 ${
-                    isLaunching
-                      ? isLight
-                        ? 'text-indigo-700'
-                        : 'text-indigo-300'
-                      : isLight
-                      ? 'text-slate-800 group-hover:text-slate-950'
-                      : 'text-slate-200 group-hover:text-white'
-                  }`}
-                  style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600 }}
-                >
-                  {feature.label}
-                </span>
-              </motion.button>
-            );
-          })}
+              {/* Nama Fitur */}
+              <span
+                className={`mt-1.5 w-full text-center text-[10px] sm:text-[11px] leading-[1.25] font-semibold tracking-[-0.02em] whitespace-nowrap transition-colors duration-150 ${
+                  isLight
+                    ? 'text-slate-800 group-hover:text-slate-950'
+                    : 'text-slate-200 group-hover:text-white'
+                }`}
+                style={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600 }}
+              >
+                {feature.label}
+              </span>
+            </button>
+          ))}
         </div>
       </motion.section>
 

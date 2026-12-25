@@ -948,3 +948,50 @@ export const PageTransitionSkeleton: React.FC<PageTransitionSkeletonProps> = ({
     </div>
   );
 };
+
+interface BouncingDotsLoaderProps {
+  theme?: 'dark' | 'light';
+  label?: string;
+}
+
+export const BouncingDotsLoader: React.FC<BouncingDotsLoaderProps> = ({
+  theme = 'dark',
+  label = 'Memuat halaman',
+}) => {
+  const isLight = theme === 'light';
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label={label}
+      className="w-full min-h-[56vh] flex items-center justify-center"
+    >
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className={`w-3.5 h-3.5 rounded-full ascend-bounce-dot ascend-bounce-dot-1 ${
+            isLight
+              ? 'bg-[#064C39] shadow-[0_6px_14px_-4px_rgba(6,76,57,0.5)]'
+              : 'bg-teal-400 shadow-[0_6px_14px_-4px_rgba(45,212,191,0.55)]'
+          }`}
+        />
+        <span
+          aria-hidden="true"
+          className={`w-3.5 h-3.5 rounded-full ascend-bounce-dot ascend-bounce-dot-2 ${
+            isLight
+              ? 'bg-emerald-500 shadow-[0_6px_14px_-4px_rgba(16,185,129,0.5)]'
+              : 'bg-cyan-400 shadow-[0_6px_14px_-4px_rgba(34,211,238,0.55)]'
+          }`}
+        />
+        <span
+          aria-hidden="true"
+          className={`w-3.5 h-3.5 rounded-full ascend-bounce-dot ascend-bounce-dot-3 ${
+            isLight
+              ? 'bg-teal-500 shadow-[0_6px_14px_-4px_rgba(20,184,166,0.5)]'
+              : 'bg-emerald-400 shadow-[0_6px_14px_-4px_rgba(52,211,153,0.5)]'
+          }`}
+        />
+      </div>
+    </div>
+  );
+};
